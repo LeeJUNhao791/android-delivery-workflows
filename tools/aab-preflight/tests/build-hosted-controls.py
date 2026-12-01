@@ -1,4 +1,4 @@
-"""Build two disposable signed alignment controls from the hosted demo AAB."""
+"""Build isolated synthetic controls from this run's demo AAB; not device proof."""
 
 import hashlib
 import json
@@ -13,9 +13,7 @@ module = root / "base.zip"
 fixture = root / "fixture"
 bundletool = ["java", "-jar", os.environ["BUNDLETOOL_JAR"]]
 seed = root / "input/candidate.aab"
-assert hashlib.sha256(seed.read_bytes()).hexdigest() == (
-    "8f97fd69755c2b784302b01302ebbdf6f9396ef1bd77217f2c0b6daf14c27acc"
-)
+print("Seed AAB SHA-256", hashlib.sha256(seed.read_bytes()).hexdigest())
 subprocess.run([sys.executable, "-B", "examples/apk-16kb-action/fixtures.py", sys.argv[1],
                 str(fixture)], check=True)
 with ZipFile(fixture / "passing app.apk") as generated:
@@ -23,7 +21,10 @@ with ZipFile(fixture / "passing app.apk") as generated:
 print("Shared synthetic ELF SHA-256", hashlib.sha256(elf).hexdigest())
 with ZipFile(seed) as source, ZipFile(module, "w") as base:
     for member in source.infolist():
-        if member.filename.startswith("base/") and not member.is_dir():
+        # Keep the demo metadata, but isolate alignment from its real native libraries.
+        if (member.filename.startswith("base/") and not member.is_dir()
+                and not member.filename.startswith("base/lib/")
+                and member.filename != "base/native.pb"):
             base.writestr(member.filename.removeprefix("base/"), source.read(member))
     base.writestr("lib/arm64-v8a/libaligned.so", elf)
 

@@ -114,6 +114,10 @@ jobs:
       report-name: aab-preflight-arm64-16kb-report
       check-arm64-16kb: true
 
+  alignment-controls:
+    needs: example
+    uses: ./.github/workflows/aab-alignment-hosted-proof.yml
+
   webrtc:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
