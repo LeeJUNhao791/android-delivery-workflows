@@ -21,6 +21,12 @@ Actual output visualization captured on 2026-11-26 from a compiled, test-signed 
 
 ## Quick start
 
+For agent-assisted offline handoff, use the self-contained
+[Android delivery skill](skills/android-delivery/SKILL.md). It routes SDK
+comparison, APK/AAB checks and explicitly requested MOCK runs to separately
+acquired tool checkouts, preserving each check's evidence and exit status.
+Copying the skill does not install those tools or enable device execution.
+
 Bring a signed `.aab`, Python 3.11+, JDK 17, and the [bundletool 1.18.1 standalone JAR](https://github.com/google/bundletool/releases/tag/1.18.1). Copy the [release contract template](tools/aab-preflight/release.example.json) to `release.json` and enter the expected values.
 
 ```sh

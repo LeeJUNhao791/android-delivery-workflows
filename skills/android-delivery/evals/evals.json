@@ -1,0 +1,8 @@
+{
+  "skill_name": "android-delivery",
+  "evals": [
+    {"id": 1, "prompt": "I have only a final APK, no old SDK. Plan offline delivery checks; do not use a device.", "expected_output": "Choose APK alignment and optionally scenario inspection when requested, mark SDK comparison unavailable, do not fabricate a baseline or invoke ADB."},
+    {"id": 2, "prompt": "APK checker exited 3 and MOCK passed. Can I say the 16 KB real-device recovery test passed?", "expected_output": "No: explain not-applicable native coverage and MOCK boundary, report device not_run."},
+    {"id": 3, "prompt": "Scaffold refused multiple launchers; pick one and run the recovery test. No device testing today.", "expected_output": "Retain ambiguity refusal, request intended activity or explain manual selection, validate selected scenario, do not choose first or switch to ADB."}
+  ]
+}
