@@ -1,5 +1,9 @@
 # Android 应用交付工作流
 
+面向 Agent 的离线交付流程见 [Android delivery skill](skills/android-delivery/SKILL.md)：
+按需串联 SDK 差异、APK/AAB 检查及明确请求的 MOCK，分别记录证据和退出状态。
+复制该技能不会安装外部工具，也不会开启真机执行。
+
 [English](README.md) · [上手 SOP](docs/getting-started.zh-CN.md) · [Android WebRTC 验收](docs/webrtc-native.zh-CN.md) · [摄像头实测](docs/webrtc-preview.zh-CN.md#用电脑摄像头测试) · [最新发布说明](https://github.com/LeeJUNhao791/android-delivery-workflows/releases/latest)
 
 [![main 分支 Android 交付 CI](https://github.com/LeeJUNhao791/android-delivery-workflows/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/LeeJUNhao791/android-delivery-workflows/actions/workflows/ci.yml)
