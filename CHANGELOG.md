@@ -4,7 +4,12 @@ Dates are GitHub Release publication dates in UTC.
 
 ## Unreleased
 
-- Show actual signed AAB preflight outcomes in both READMEs, with reproduction commands, input hash, and scope. The captured PageProbe example covers offline preflight; device execution and store upload require separate verification. [#13](https://github.com/LeeJUNhao791/android-delivery-workflows/pull/13)
+## [v0.9.0](https://github.com/LeeJUNhao791/android-delivery-workflows/releases/tag/v0.9.0) - 2026-12-03
+
+- Add the self-contained offline `skills/android-delivery/` orchestration skill (`SKILL.md`, `references/tool-map.md`, `references/handoff.md`, `evals/evals.json`) and link it from `README.md` and `README.zh-CN.md`. Routes `aar-diff`, `apk-page-size-check`, AAB preflight, and `droid-chaos` (`scaffold`, `validate`, and explicitly requested `--mock-fixture` runs) to separately acquired tool checkouts while preserving exit codes, failure boundaries, and offline-only scope; copying the skill does not install external tools or enable real-device execution. [#16](https://github.com/LeeJUNhao791/android-delivery-workflows/pull/16)
+- Run isolated synthetic AAB 16 KiB (`PASS`) and 4 KiB (`FAIL` on ZIP offset `4096`) alignment controls from each CI build's `demo-candidate` artifact via `.github/workflows/aab-alignment-hosted-proof.yml` (called by the `alignment-controls` job in `.github/workflows/ci.yml`) and `tools/aab-preflight/tests/build-hosted-controls.py`, using the synthetic ARM64 ELF fixture from `android-sdk-toolkit` (`dbd640e7b4ccd8a87beb8ca1ed21be3b301b979c`) with demo `base/lib/` and `base/native.pb` excluded. Covers synthetic CI alignment checks only, not real-device 16 KiB proof. [#15](https://github.com/LeeJUNhao791/android-delivery-workflows/pull/15)
+- Add `CHANGELOG.md` documenting releases from `v0.1.0` through `v0.8.1` and `Unreleased` updates. [#14](https://github.com/LeeJUNhao791/android-delivery-workflows/pull/14)
+- Show actual signed AAB preflight outcomes in both READMEs, with reproduction commands, input hash, and scope (`docs/assets/delivery-demo.png`, `docs/assets/demo.md`). The captured PageProbe example covers offline preflight only; split generation, device execution, and store upload require separate verification. [#13](https://github.com/LeeJUNhao791/android-delivery-workflows/pull/13)
 
 ## [v0.8.1](https://github.com/LeeJUNhao791/android-delivery-workflows/releases/tag/v0.8.1) - 2026-11-25
 
