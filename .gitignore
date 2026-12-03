@@ -9,3 +9,5 @@ __pycache__/
 *.aab
 *.apk
 node_modules/
+.dart_tool/
+*.iml
