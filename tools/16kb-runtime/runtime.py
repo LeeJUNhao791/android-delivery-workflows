@@ -168,7 +168,7 @@ def collect(args, execute=run_command):
             raise Stopped(launch_status(launched), "Activity launch failed or could not be confirmed; inspect the raw command.")
         logs = step("logcat", "logcat", "-d", "-b", "all", "-v", "threadtime")
         pid = step("pid", "shell", "pidof", package)
-        require(pid, lambda out: bool(re.fullmatch(r"\d+\s*", out)), "Launched app process is absent or ambiguous.", "fail")
+        require(pid, lambda out: bool(re.fullmatch(r"\d+\s*", out)), "Cannot confirm one launched app PID; inspect the raw command.")
         report["scope"]["pid"] = pid["stdout"].strip()
         deadline = time.monotonic() + args.probe_timeout
         while True:
@@ -180,7 +180,7 @@ def collect(args, execute=run_command):
             if (args.probe_log_tag, args.probe_log_message) in events:
                 final = step("final_pid", "shell", "pidof", package)
                 require(final, lambda out: out.strip() == report["scope"]["pid"],
-                        "The selected process exited or changed after the JNI event.", "fail")
+                        "Cannot confirm the same app PID after the JNI event.")
                 report.update(status="pass", reason="Selected JNI event observed in the installed APK's app process on a 16384-byte-page emulator.")
                 break
             if time.monotonic() >= deadline:
@@ -240,10 +240,6 @@ def verify_report(path, apk):
             failures = [install_status(commands["install"]) == "fail"]
             if "launch" in commands:
                 failures.append(launch_status(commands["launch"]) == "fail")
-            for name in ("pid", "final_pid"):
-                if name in commands and not commands[name]["timed_out"] and commands[name]["exit_code"] is not None:
-                    failures.append(not commands[name]["stdout"].strip() or (
-                        name == "final_pid" and commands[name]["stdout"].strip() != report["scope"]["pid"]))
             for entry in report["commands"]:
                 if entry["name"] == "logcat" and report["scope"].get("pid"):
                     failures.append(any((tag == "AndroidRuntime" and "FATAL EXCEPTION" in msg)

@@ -55,9 +55,9 @@ class RuntimeTests(unittest.TestCase):
 
         def execute(name, argv, timeout):
             self.calls.append((name, argv))
-            code, stdout = outputs[name]
+            code, stdout, *stderr = outputs[name]
             return {"name": name, "argv": list(argv), "exit_code": code,
-                    "stdout": stdout, "stderr": "", "timed_out": False}
+                    "stdout": stdout, "stderr": stderr[0] if stderr else "", "timed_out": False}
         return execute
 
     def collect(self, **changes):
@@ -158,8 +158,37 @@ class RuntimeTests(unittest.TestCase):
                   + "\n12-09 10:00:00.124  1234  1235 E AndroidRuntime: FATAL EXCEPTION: main\n")
         self.assertEqual(self.collect(logcat=(0, output))["status"], "fail")
 
-    def test_process_disappearing_after_marker_is_fail(self):
-        self.assertEqual(self.collect(final_pid=(1, ""))["status"], "fail")
+    def test_pid_missing_after_marker_is_unable(self):
+        self.assertEqual(self.collect(final_pid=(1, ""))["status"], "unable")
+
+    def test_pid_unavailable_or_ambiguous_is_unable(self):
+        for name in ("pid", "final_pid"):
+            for result in ((1, "", "adb: error: device offline\n"), (0, "1234 5678\n"), (0, "")):
+                with self.subTest(step=name, result=result):
+                    report = self.collect(**{name: result})
+                    self.assertEqual(report["status"], "unable")
+                    self.assertEqual(report["commands"][-1]["name"], name)
+                    self.assertEqual(report["commands"][-1]["stderr"], result[2] if len(result) == 3 else "")
+
+    def test_saved_fail_cannot_infer_app_exit_from_pid_transport_error(self):
+        report = self.collect(pid=(1, "", "adb: error: device offline\n"))
+        report["status"] = "fail"
+        destination = self.root / "pid-transport-labelled-fail"
+        runtime.save_report(report, destination)
+        self.assertEqual(runtime.verify_report(destination / "report.json", self.apk)["status"], "unable")
+
+    def test_saved_fail_cannot_infer_app_exit_from_changed_final_pid(self):
+        report = self.collect(final_pid=(0, "5678\n"))
+        report["status"] = "fail"
+        destination = self.root / "changed-pid-labelled-fail"
+        runtime.save_report(report, destination)
+        self.assertEqual(runtime.verify_report(destination / "report.json", self.apk)["status"], "unable")
+
+    def test_saved_known_pid_crash_remains_fail(self):
+        report = self.collect(logcat=(0, "12-09 10:00:00.124  1234  1235 E AndroidRuntime: FATAL EXCEPTION: main\n"))
+        destination = self.root / "known-pid-crash"
+        runtime.save_report(report, destination)
+        self.assertEqual(runtime.verify_report(destination / "report.json", self.apk)["status"], "fail")
 
     def test_transport_timeout_is_unable_and_retains_output(self):
         execute = self.transport()

@@ -78,13 +78,15 @@ The report retains:
 | Runtime status / exit | Meaning |
 | --- | --- |
 | `pass` / 0 | Same APK installed, launch succeeded, selected event observed in that app PID on an observed 16384-byte-page emulator. |
-| `fail` / 1 | Actual installation/launch failure or an observed app-process crash/exit. |
-| `unable` / 2 | 4 KB/unknown environment, unsupported ABI/split deployment, transport/command timeout, wrong APK hash, or selected event not observed before the probe deadline. |
+| `fail` / 1 | Actual installation/launch failure or an observed crash in the known app PID. |
+| `unable` / 2 | 4 KB/unknown environment, unsupported ABI/split deployment, transport/command timeout, wrong APK hash, uncertain/multiple/changing PID, or selected event not observed before the probe deadline. |
 
 No event before `--probe-timeout` (default 15 seconds) is **unable**, not proof
 that the library is incompatible. A command timeout (default 120 seconds) keeps
 its partial output and null exit code. A nonzero CI job alone is not a runtime
 classification; read the JSON and the setup logs.
+A missing, multiple or changed PID, including a `pidof` transport error, cannot
+by itself establish an application failure and is recorded as `unable`.
 
 An application can pass this scoped runtime observation while a static report
 remains invalid, failed or not applicable for a different ABI/check. For example,
