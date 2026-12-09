@@ -17,6 +17,7 @@ COMPONENT = r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+/\.?[A-Za-z][A-Za
 LOG_LINE = re.compile(
     r"^\d\d-\d\d \d\d:\d\d:\d\d\.\d+\s+(\d+)\s+\d+\s+[VDIWEF]\s+([^:]+):\s?(.*)$"
 )
+PRIMARY_ABI = re.compile(r"^[ \t]*primaryCpuAbi=([^\s]+)[ \t\r]*$", re.MULTILINE)
 BOUNDARIES = ("device_verified", "physical_device_verified", "all_native_libraries_loaded", "static_report_modified")
 UNSUPPORTED_INSTALL = ("INSTALL_FAILED_NO_MATCHING_ABIS", "INSTALL_FAILED_OLDER_SDK", "INSTALL_FAILED_CPU_ABI_INCOMPATIBLE")
 
@@ -80,6 +81,7 @@ def collect(args, execute=run_command):
         "environment": {"type": "unverified", "serial": args.serial,
                         "image_id": args.image_id, "image_id_source": "operator_declared"},
         "scope": {"component": args.component, "native_library": args.library,
+                  "app_abi": None,
                   "log_tag": args.probe_log_tag, "log_message": args.probe_log_message,
                   "meaning": "Caller-reviewed selected JNI log event in the launched app process."},
         "boundaries": {"device_verified": False, "physical_device_verified": False,
@@ -148,6 +150,12 @@ def collect(args, execute=run_command):
         report["artifact"]["installed_sha256"] = digest["stdout"].split()[0].lower()
         if report["artifact"]["installed_sha256"] != report["artifact"]["sha256_before"]:
             raise Stopped("unable", "Installed package bytes differ from the input APK.")
+        app_abi = step("installed_abi", "shell", "dumpsys", "package", package)
+        observed_abis = PRIMARY_ABI.findall(app_abi["stdout"])
+        report["scope"]["app_abi"] = observed_abis[0] if len(observed_abis) == 1 else None
+        require(app_abi, lambda out: len(observed_abis) == 1 and observed_abis[0] == abi
+                and observed_abis[0] in ("x86_64", "arm64-v8a"),
+                "Installed app ABI is missing, ambiguous, unsupported or differs from the selected native entry.")
         require(step("force_stop", "shell", "am", "force-stop", package), lambda out: True, "Cannot stop the previous app process.")
         require(step("clear_logcat", "logcat", "-b", "all", "-c"), lambda out: True, "Cannot clear historical emulator logs.")
         launched = step("launch", "shell", "am", "start", "-W", "-n", args.component)
@@ -246,7 +254,7 @@ def verify_report(path, apk):
         if report["status"] == "pass":
             commands = {entry["name"]: entry for entry in report["commands"]}
             required = {"state", "qemu", "page_size", "os_release", "api_level", "abi", "fingerprint", "avd_name",
-                        "install", "installed_path", "installed_hash", "force_stop", "clear_logcat", "launch", "pid", "logcat", "final_pid"}
+                        "install", "installed_path", "installed_hash", "installed_abi", "force_stop", "clear_logcat", "launch", "pid", "logcat", "final_pid"}
             if not required.issubset(commands) or any(entry["exit_code"] != 0 or entry["timed_out"] for entry in report["commands"]):
                 raise ValueError("PASS lacks successful recorded runtime steps.")
             env, scope = report["environment"], report["scope"]
@@ -260,6 +268,7 @@ def verify_report(path, apk):
                 "install": ["install", "-r", report["artifact"]["path"]],
                 "installed_path": ["shell", "pm", "path", package],
                 "installed_hash": ["shell", "sha256sum", remote_path],
+                "installed_abi": ["shell", "dumpsys", "package", package],
                 "force_stop": ["shell", "am", "force-stop", package], "clear_logcat": ["logcat", "-b", "all", "-c"],
                 "launch": ["shell", "am", "start", "-W", "-n", scope["component"]],
                 "pid": ["shell", "pidof", package], "final_pid": ["shell", "pidof", package],
@@ -276,13 +285,16 @@ def verify_report(path, apk):
                     for entry in report["commands"]):
                 raise ValueError("Recorded command does not match its runtime step or selected serial.")
             names = [entry["name"] for entry in report["commands"]]
-            order = ["install", "installed_path", "installed_hash", "force_stop", "clear_logcat", "launch", "pid", "final_pid"]
+            order = ["install", "installed_path", "installed_hash", "installed_abi", "force_stop", "clear_logcat", "launch", "pid", "final_pid"]
             indices = [names.index(name) for name in order]
             if indices != sorted(indices) or any(names.count(name) != 1 for name in required - {"logcat"}):
                 raise ValueError("Runtime steps are duplicated or out of order.")
             if not names.index("launch") < names.index("logcat") < names.index("final_pid"):
                 raise ValueError("Runtime log was not captured between launch and final process check.")
-            member = f"lib/{env['abi']}/{scope['native_library']}"
+            if (PRIMARY_ABI.findall(commands["installed_abi"]["stdout"]) != [scope["app_abi"]]
+                    or scope["app_abi"] != env["abi"] or scope["app_abi"] not in ("x86_64", "arm64-v8a")):
+                raise ValueError("Actual installed app ABI differs from the observed environment or selected native entry.")
+            member = f"lib/{scope['app_abi']}/{scope['native_library']}"
             with zipfile.ZipFile(apk) as archive:
                 if (env["abi"] not in ("x86_64", "arm64-v8a") or scope["native_entry"] != member
                         or hashlib.sha256(archive.read(member)).hexdigest() != scope["native_sha256"]):

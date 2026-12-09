@@ -63,7 +63,12 @@ The report retains:
 - Expected, before/after and installed base-APK SHA-256 values; the requested
   native entry and its packaged-byte hash for the observed emulator ABI.
 - Emulator serial, separately declared image ID, observed page size, OS/API/ABI,
-  fingerprint, AVD response, install/launch output and app PID.
+  fingerprint, AVD response, install/launch output and app PID. The system ABI
+  (`environment.abi`) is separate from the installed package's actual
+  `primaryCpuAbi` (`scope.app_abi`), observed through `dumpsys package` after
+  the installed APK hash check. One explicit 64-bit app ABI must match both
+  the environment and selected native entry; 32-bit, missing or ambiguous
+  package ABI observations are `unable` and the app is not launched.
 - Full startup logcat snapshots after force-stop and log clearing, including
   failures. A marker from another PID or tag cannot pass. The final app PID
   must remain the same when the selected event is observed.
@@ -95,7 +100,7 @@ python -B tools/16kb-runtime/runtime.py verify \
 
 This rechecks the APK hash and raw-file hashes. A supplied `pass` must also have
 the recorded install/hash/launch/PID/log steps in order, the observed 16 KB
-environment, matching native entry, and the restricted boundaries. Keep the
+environment and actual app ABI, matching native entry, and the restricted boundaries. Keep the
 entire evidence directory together. It returns the recorded status and never
 upgrades a failed or unavailable observation.
 

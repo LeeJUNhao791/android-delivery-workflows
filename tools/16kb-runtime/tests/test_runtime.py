@@ -44,6 +44,7 @@ class RuntimeTests(unittest.TestCase):
             "avd_name": (0, "test16k\nOK\n"), "install": (0, "Success\n"),
             "installed_path": (0, "package:/data/app/unit-test/base.apk\n"),
             "installed_hash": (0, self.args.expected_sha256 + "  /data/app/unit-test/base.apk\n"),
+            "installed_abi": (0, "    primaryCpuAbi=x86_64\n    secondaryCpuAbi=x86\n"),
             "force_stop": (0, ""), "clear_logcat": (0, ""),
             "launch": (0, "Status: ok\nActivity: com.example.hellojnicallback/.MainActivity\n"),
             "pid": (0, "1234\n"), "final_pid": (0, "1234\n"),
@@ -102,6 +103,24 @@ class RuntimeTests(unittest.TestCase):
         report = self.collect(installed_hash=(0, "0" * 64 + "  /data/app/unit-test/base.apk\n"))
         self.assertEqual(report["status"], "unable")
         self.assertNotIn("launch", [name for name, _ in self.calls])
+
+    def test_installed_abi_must_match_environment(self):
+        for output in ("    primaryCpuAbi=x86\n", "", "    primaryCpuAbi=null\n",
+                       "    primaryCpuAbi=x86_64\n    primaryCpuAbi=x86_64\n"):
+            with self.subTest(output=output):
+                self.calls.clear()
+                report = self.collect(installed_abi=(0, output))
+                self.assertEqual(report["status"], "unable")
+                self.assertNotIn("launch", [name for name, _ in self.calls])
+
+    def test_saved_pass_records_installed_abi(self):
+        report = self.collect()
+        self.assertEqual(report["scope"].get("app_abi"), "x86_64")
+        entry = next(item for item in report["commands"] if item["name"] == "installed_abi")
+        entry["stdout"] = "    primaryCpuAbi=x86\n"
+        destination = self.root / "wrong-installed-abi"
+        runtime.save_report(report, destination)
+        self.assertEqual(runtime.verify_report(destination / "report.json", self.apk)["status"], "unable")
 
     def test_unknown_package_path_is_unable(self):
         self.assertEqual(self.collect(installed_path=(0, ""))["status"], "unable")
