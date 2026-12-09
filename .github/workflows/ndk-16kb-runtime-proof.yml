@@ -1,0 +1,101 @@
+name: Official JNI callback 16 KB runtime proof
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/android-16kb-runtime.yml'
+      - '.github/workflows/ndk-16kb-runtime-proof.yml'
+      - 'tools/16kb-runtime/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      apk-sha256: ${{ steps.apk.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: android/ndk-samples
+          ref: abb0d8ef36a5ee1be5cebc67025678f42970c393
+          path: ndk-samples
+          sparse-checkout: |
+            hello-jniCallback/app
+            base
+            build-logic
+            cmake
+            gradle
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - name: Install the pinned sample toolchain
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "platforms;android-35" "build-tools;35.0.0" "ndk;29.0.14206865" "cmake;4.1.0"
+      - name: Build the unchanged sample for x86_64
+        working-directory: ndk-samples
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon --configure-on-demand --console=plain --stacktrace \
+            -Pandroid.injected.build.abi=x86_64 :hello-jniCallback:app:assembleDebug 2>&1 | tee ../build-sample.log
+      - name: Freeze the fresh build output and its identity
+        id: apk
+        run: |
+          python - <<'PY'
+          import hashlib, json, os, shutil, zipfile
+          from pathlib import Path
+          # Fresh checkout and assembleDebug: require the sole output metadata entry.
+          directory = Path('ndk-samples/hello-jniCallback/app/build/outputs/apk/debug')
+          metadata = json.loads((directory / 'output-metadata.json').read_text())
+          assert len(metadata['elements']) == 1, metadata
+          apk = directory / metadata['elements'][0]['outputFile']
+          with zipfile.ZipFile(apk) as archive:
+              abis = {name.split('/')[1] for name in archive.namelist() if name.startswith('lib/') and name.endswith('.so')}
+              assert abis == {'x86_64'}, abis
+          destination = Path('candidate')
+          destination.mkdir()
+          shutil.copyfile(apk, destination / 'app.apk')
+          digest = hashlib.sha256((destination / 'app.apk').read_bytes()).hexdigest()
+          (destination / 'build-source.json').write_text(json.dumps({
+              'repository': 'https://github.com/android/ndk-samples',
+              'commit': 'abb0d8ef36a5ee1be5cebc67025678f42970c393',
+              'apk_sha256': digest, 'abi': 'x86_64', 'original_output': str(apk),
+              'scope': 'Unchanged official Hello JNI Callback, explicit deployment ABI.',
+          }, indent=2) + '\n')
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as stream:
+              stream.write(f'sha256={digest}\n')
+          PY
+      - name: Save runtime input
+        uses: actions/upload-artifact@v7
+        with:
+          name: official-jni-runtime-input
+          path: candidate/
+          if-no-files-found: error
+      - name: Preserve the original build output
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: official-jni-build-log
+          path: build-sample.log
+          if-no-files-found: warn
+
+  runtime:
+    needs: build
+    uses: ./.github/workflows/android-16kb-runtime.yml
+    with:
+      artifact-name: official-jni-runtime-input
+      expected-sha256: ${{ needs.build.outputs.apk-sha256 }}
+      component: com.example.hellojnicallback/.MainActivity
+      library: libhello-jnicallback.so
+      probe-log-tag: JniHandler
+      probe-log-message: 'Native Msg: TickerThread status: start ticking ...'
+      report-name: official-jni-16kb-runtime
