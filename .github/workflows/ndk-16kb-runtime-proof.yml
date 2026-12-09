@@ -30,6 +30,14 @@ jobs:
             cmake
             gradle
           persist-credentials: false
+      - name: Get the published Toolkit APK provider exporter
+        uses: actions/checkout@v7
+        with:
+          repository: LeeJUNhao791/android-sdk-toolkit
+          ref: 8f011ba3032726ae6259a1e9df9b30c419d1dd0b # v0.15.0 source
+          path: toolkit-exporter
+          sparse-checkout: skills/apk-page-size-check/examples
+          persist-credentials: false
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -46,29 +54,46 @@ jobs:
         run: |
           set -o pipefail
           ./gradlew --no-daemon --configure-on-demand --console=plain --stacktrace \
-            -Pandroid.injected.build.abi=x86_64 :hello-jniCallback:app:assembleDebug 2>&1 | tee ../build-sample.log
+            -I ../toolkit-exporter/skills/apk-page-size-check/examples/export-debug-native-provenance.init.gradle \
+            -PtoolkitProvenanceModule=:hello-jniCallback:app -Pandroid.injected.build.abi=x86_64 \
+            :hello-jniCallback:app:exportNativeProvenance 2>&1 | tee ../build-sample.log
       - name: Freeze the fresh build output and its identity
         id: apk
         run: |
           python - <<'PY'
-          import hashlib, json, os, shutil, zipfile
+          import hashlib, io, json, os, zipfile
           from pathlib import Path
-          # Fresh checkout and assembleDebug: require the sole output metadata entry.
-          directory = Path('ndk-samples/hello-jniCallback/app/build/outputs/apk/debug')
-          metadata = json.loads((directory / 'output-metadata.json').read_text())
-          assert len(metadata['elements']) == 1, metadata
-          apk = directory / metadata['elements'][0]['outputFile']
-          with zipfile.ZipFile(apk) as archive:
+          selected = [line.removeprefix('APK: ') for line in Path('build-sample.log').read_text().splitlines() if line.startswith('APK: ')]
+          assert len(selected) == 1, 'Expected one provider-selected APK'
+          apk = Path(selected[0])
+          assert apk.is_absolute(), 'Expected an absolute provider-selected APK'
+          metadata_path = apk.parent / 'output-metadata.json'
+          metadata_bytes = metadata_path.read_bytes()
+          metadata = json.loads(metadata_bytes)
+          assert metadata['artifactType']['type'] == 'APK', 'Expected APK metadata'
+          assert metadata['applicationId'] == 'com.example.hellojnicallback', 'Unexpected applicationId'
+          assert metadata['variantName'] == 'debug', 'Unexpected variantName'
+          assert len(metadata['elements']) == 1, 'Expected one APK metadata element'
+          listed = Path(metadata['elements'][0]['outputFile'])
+          listed = listed if listed.is_absolute() else apk.parent / listed
+          assert listed.resolve() == apk.resolve(), 'Metadata APK differs from provider-selected APK'
+          apk_bytes = apk.read_bytes()
+          with zipfile.ZipFile(io.BytesIO(apk_bytes)) as archive:
               abis = {name.split('/')[1] for name in archive.namelist() if name.startswith('lib/') and name.endswith('.so')}
-              assert abis == {'x86_64'}, abis
+              assert abis == {'x86_64'}, f'Expected only x86_64, observed {abis}'
           destination = Path('candidate')
           destination.mkdir()
-          shutil.copyfile(apk, destination / 'app.apk')
+          (destination / 'app.apk').write_bytes(apk_bytes)
+          (destination / 'agp-output-metadata.json').write_bytes(metadata_bytes)
           digest = hashlib.sha256((destination / 'app.apk').read_bytes()).hexdigest()
+          assert digest == hashlib.sha256(apk_bytes).hexdigest(), 'Copied APK hash differs'
           (destination / 'build-source.json').write_text(json.dumps({
               'repository': 'https://github.com/android/ndk-samples',
               'commit': 'abb0d8ef36a5ee1be5cebc67025678f42970c393',
               'apk_sha256': digest, 'abi': 'x86_64', 'original_output': str(apk),
+              'application_id': metadata['applicationId'], 'variant': metadata['variantName'],
+              'metadata_path': str(metadata_path), 'metadata_sha256': hashlib.sha256(metadata_bytes).hexdigest(),
+              'toolkit_exporter_commit': '8f011ba3032726ae6259a1e9df9b30c419d1dd0b',
               'scope': 'Unchanged official Hello JNI Callback, explicit deployment ABI.',
           }, indent=2) + '\n')
           with open(os.environ['GITHUB_OUTPUT'], 'a') as stream:

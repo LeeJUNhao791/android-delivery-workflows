@@ -127,9 +127,15 @@ CI run log; it contains no runtime success claim.
 The [official-sample caller](../.github/workflows/ndk-16kb-runtime-proof.yml)
 runs for relevant pull requests and manual dispatch. It checks out the pinned
 Android source, builds the unchanged app for x86_64 using AGP 8.13.0 / Gradle
-8.13 / NDK 29.0.14206865 / CMake 4.1.0, obtains the sole fresh
-`assembleDebug` output through its `output-metadata.json`, freezes its hash,
-and calls the reusable workflow. Build success and a green protocol unit test
+8.13 / NDK 29.0.14206865 / CMake 4.1.0. The published Toolkit v0.15.0 exporter
+is pinned to source commit `8f011ba3032726ae6259a1e9df9b30c419d1dd0b`; its
+`SingleArtifact.APK` provider and `BuiltArtifactsLoader` select one debug APK.
+The freeze step requires exactly one `APK:` result, validates that artifact's
+metadata, application ID, variant, unique element/path, packaged x86_64 ABI
+and copied hash, then retains the metadata and calls the reusable workflow.
+It does not guess an `outputs/apk/debug` or `intermediates` directory; injected
+deployment ABI builds can use a different artifact location. Build success and
+a green protocol unit test
 are separate from the actual runtime job and retained result.
 
 To use this in another repository, upload the built `app.apk` as a same-run
