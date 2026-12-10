@@ -54,6 +54,13 @@ command serialization and verifier. It also retains:
   the device's JNI log event. Commands retain actual UTC starts/durations and
   runner-monotonic offsets; snapshot completion offsets are recorded too.
   Device UTC and uptime are separate observations, not runner-clock arithmetic.
+- If JNI collection is `unable` after the same installed APK, observed 16 KB
+  emulator, successful launch and known PID are confirmed, retain one immediate
+  `failure.png` instead of the three scheduled captures. Also record post-failure
+  ADB state/version, logd/adbd state and PIDs, logcat PIDs/buffer metadata, and
+  final memory/process/Activity diagnostics. The JNI result remains `unable`;
+  this image is diagnostic context and cannot establish a passed smoke. No
+  capture follows an unverified environment or unconfirmed launch.
 - Per-snapshot PID, foreground activity and app memory; final system diagnostics;
   stdout/stderr, command arguments, exit codes, timeouts and file hashes. PNG
   dimensions/header are checked; rendered contents require visual inspection.
@@ -107,3 +114,16 @@ configuration, so it cannot isolate a particular RAM setting or establish that
 memory-pressure behavior has been fixed. Device and runner timestamps differ
 and must not be treated as a common clock. This probe retains the missing
 diagnostics without silently changing RAM or relabeling the old run stable.
+
+The first hosted UI probe, run `48476872711/1` at commit `a66aea4`, was `unable`:
+the last JNI logcat command and continuous reader both exited 255, with empty
+stderr. The final dump ended after 61,440 bytes inside an older log line. PID
+3001 reached asset extraction; neither a native marker nor a menu image was
+retained. The stream ended before collector termination. Its 45 system LMK
+records do not identify a killed logcat/logd/adbd process, and the retained
+output contains no app crash or death for PID 3001. Effective hardware memory
+was 2560 MiB; the template `config.ini` value of `96M` is not effective memory.
+The source of the logging/transport interruption remains unresolved. The
+failure-diagnostic branch fills the missing post-failure evidence without
+retrying failed commands, altering memory/timeouts or accepting partial JNI/UI
+evidence. The original artifact and first candidate freeze remain unchanged.

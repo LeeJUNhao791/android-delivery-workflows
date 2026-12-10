@@ -155,11 +155,20 @@ def collect(args):
     report["jni_verification_status"] = verified["status"]
     report["selected_pid"] = jni["scope"].get("pid")
     observed_pids = []
+    capture_offsets = OFFSETS if jni["status"] == "pass" and verified["status"] == "pass" else ()
+    failure_diagnostic = (jni["status"] == "unable" and jni["environment"].get("type") == "emulator"
+        and jni["environment"].get("page_size") == 16384
+        and jni["artifact"].get("installed_sha256") == APK_SHA256
+        and bool(re.fullmatch(r"\d+", report["selected_pid"] or ""))
+        and any(entry["name"] == "launch" and runtime.launch_status(entry) == "pass" for entry in jni["commands"]))
+    if failure_diagnostic:
+        capture_offsets = (0,)
+    report["failure_diagnostic_only"] = failure_diagnostic
     try:
-        if jni["status"] == "pass" and verified["status"] == "pass":
-            for offset in OFFSETS:
+        if capture_offsets:
+            for offset in capture_offsets:
                 time.sleep(max(0, collected_at + offset - time.monotonic()))
-                label = f"s{offset:02}"
+                label = "failure" if failure_diagnostic else f"s{offset:02}"
                 pid = record(f"{label}_pid", "shell", "pidof", PACKAGE)
                 if (sample := pid_sample(pid)) is not None:
                     observed_pids.append(sample)
@@ -177,6 +186,17 @@ def collect(args):
                 report["snapshots"].append(shot)
                 record(f"{label}_activities", "shell", "dumpsys", "activity", "activities")
                 record(f"{label}_app_memory", "shell", "dumpsys", "meminfo", PACKAGE)
+            if failure_diagnostic:
+                for suffix, command in (
+                    ("state", ("get-state",)), ("adb_version", ("version",)),
+                    ("logd_state", ("shell", "getprop", "init.svc.logd")),
+                    ("adbd_state", ("shell", "getprop", "init.svc.adbd")),
+                    ("logd_pid", ("shell", "pidof", "logd")),
+                    ("adbd_pid", ("shell", "pidof", "adbd")),
+                    ("logcat_pids", ("shell", "pidof", "logcat")),
+                    ("log_buffers", ("logcat", "-b", "all", "-g")),
+                ):
+                    record(f"failure_{suffix}", *command)
             diagnostics("final")
             pid = record("final_pid", "shell", "pidof", PACKAGE)
             if (sample := pid_sample(pid)) is not None:
@@ -212,7 +232,7 @@ def collect(args):
                   and (entry["exit_code"] != 0 or entry["timed_out"])]
     if not stream_entry or not stream_entry.get("stopped_by_collector") or stream_entry["timed_out"]:
         incomplete.append("continuous_logcat")
-    if len(observed_pids) != len(OFFSETS) + 1:
+    if len(observed_pids) != len(capture_offsets) + 1:
         incomplete.append("pid_samples")
     report["incomplete_commands"] = incomplete
     if jni["status"] == "fail" or any(history[key] for key in
