@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 from types import SimpleNamespace
+import xml.etree.ElementTree as ET
 
 import runtime
 
@@ -60,6 +61,64 @@ def pid_sample(entry):
     if entry["exit_code"] == 1 and not output:
         return ""
     return None
+
+
+def fullscreen_button(xml, size):
+    result = {"status": "not_matched", "input_sent": False}
+    try:
+        nodes = list(ET.fromstring(xml).iter("node"))
+    except ET.ParseError as error:
+        return {**result, "reason": str(error)}
+    titles = [node for node in nodes if node.get("text") == "Viewing full screen"]
+    buttons = [node for node in nodes if node.get("text") == "Got it"]
+    if len(titles) != 1 or len(buttons) != 1:
+        return {**result, "reason": "Exact tutorial title and one confirmation button were not uniquely present."}
+    title, button = titles[0], buttons[0]
+    result.update(title_node=dict(title.attrib), button_node=dict(button.attrib))
+    # API 35's ImmersiveModeConfirmation inflates the core layout from the system (android) context.
+    if (title.get("package") != "android" or button.get("package") != "android"
+            or title.get("resource-id") != "android:id/immersive_cling_title"
+            or button.get("resource-id") != "android:id/ok" or button.get("class") != "android.widget.Button"
+            or button.get("enabled") != "true" or button.get("clickable") != "true"):
+        return {**result, "reason": "Nodes do not match the fixed API 35 Android tutorial identity."}
+    match = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", button.get("bounds", ""))
+    if not match:
+        return {**result, "reason": "Confirmation button bounds are invalid."}
+    left, top, right, bottom = bounds = list(map(int, match.groups()))
+    if not (0 <= left < right <= size[0] and 0 <= top < bottom <= size[1]):
+        return {**result, "reason": "Confirmation button bounds exceed the current screenshot or have no area."}
+    return {**result, "status": "matched", "bounds": bounds, "center": [(left + right) // 2, (top + bottom) // 2]}
+
+
+def acknowledge_fullscreen(step, screenshot, root, size, selected_pid):
+    directory = root / "system-ui"
+    directory.mkdir()
+    remote = "/data/local/tmp/luanti-fullscreen.xml"
+    local = directory / "fullscreen-before.xml"
+    result = {"status": "not_matched", "input_sent": False, "before_screenshot": "screenshots/s05.png",
+              "xml_file": "system-ui/fullscreen-before.xml"}
+    dumped = step("fullscreen_dump", "shell", "uiautomator", "dump", remote)
+    pulled = step("fullscreen_pull", "pull", remote, str(local))
+    if any(entry["exit_code"] != 0 or entry["timed_out"] for entry in (dumped, pulled)):
+        return {**result, "reason": "Cannot retain the system tutorial hierarchy; no input sent."}
+    try:
+        result.update(xml_sha256=runtime.sha256(local))
+        result.update(fullscreen_button(local.read_text(encoding="utf-8"), size))
+    except (OSError, UnicodeError) as error:
+        return {**result, "reason": str(error)}
+    if result["status"] != "matched":
+        return result
+    entry = step("fullscreen_pid", "shell", "pidof", PACKAGE)
+    result.update(pid_check_attempted=True, observed_pid_sample=pid_sample(entry))
+    if result["observed_pid_sample"] != selected_pid:
+        return {**result, "status": "pid_blocked", "reason": "Original selected PID is not confirmed; no input sent."}
+    tap = step("fullscreen_confirm_tap", "shell", "input", "tap", *map(str, result["center"]))
+    result["input_sent"] = tap["exit_code"] == 0 and not tap["timed_out"]
+    result["status"] = "input_sent" if result["input_sent"] else "input_failed"
+    if result["input_sent"]:
+        time.sleep(1)
+        result["after_screenshot"] = screenshot("system-confirmation-after", 5)
+    return result
 
 
 def write_manifest(root):
@@ -142,11 +201,12 @@ def collect(args):
     root = args.output.resolve()
     root.mkdir(parents=True, exist_ok=False)
     (root / "screenshots").mkdir()
-    report = {"schema": SCHEMA, "status": "unable", "visual_status": "pending", "scenario": "probe_no_input",
+    report = {"schema": SCHEMA, "status": "unable", "visual_status": "pending", "scenario": "probe_with_fixed_android_tutorial_preparation",
               "reason": "Probe has not completed.", "selected_pid": None, "snapshots": [], "commands": [],
               "clock_basis": "Offsets use runner monotonic time since runtime.collect returned, not device JNI event time.",
               "boundaries": {"ui_smoke_passed": False, "physical_device_verified": False,
                              "all_native_libraries_loaded": False, "gameplay_verified": False}}
+    report["system_fullscreen_prompt"] = {"status": "not_attempted", "input_sent": False}
     prefix = [args.adb, "-s", args.serial]
     collected_at = None
     stream = None
@@ -182,12 +242,13 @@ def collect(args):
         record(f"{label}_pull", "pull", remote, str(local))
         shot = {"offset_seconds": offset, "file": f"screenshots/{label}.png",
                 "captured_runner_elapsed_seconds": round(time.monotonic() - collected_at, 3),
-                "capture_phase": "after_final_health" if label == "failure" else "scheduled_offset"}
+                "capture_phase": ("after_final_health" if label == "failure" else
+                                  "after_system_confirmation" if label == "system-confirmation-after" else "scheduled_offset")}
         try:
             shot.update(size=png_size(local.read_bytes()), sha256=runtime.sha256(local))
         except (OSError, ValueError) as error:
             shot["error"] = str(error)
-        report["snapshots"].append(shot)
+        return shot
 
     def execute_jni(name, argv, timeout):
         nonlocal stream, stream_entry, stream_started
@@ -230,6 +291,7 @@ def collect(args):
         and any(entry["name"] == "launch" and runtime.launch_status(entry) == "pass" for entry in jni["commands"]))
     if failure_diagnostic:
         capture_offsets = (0,)
+    expected_pid_samples = len(capture_offsets) + 1
     report["failure_diagnostic_only"] = failure_diagnostic
     try:
         if capture_offsets:
@@ -241,7 +303,15 @@ def collect(args):
                     observed_pids.append(sample)
                 record(f"{label}_device_utc", "shell", "date", "-u", "+%Y-%m-%dT%H:%M:%S%z")
                 if not failure_diagnostic:
-                    screenshot(label, offset)
+                    shot = screenshot(label, offset)
+                    report["snapshots"].append(shot)
+                    if offset == OFFSETS[0] and "size" in shot and pid_sample(pid) == report["selected_pid"]:
+                        prompt = acknowledge_fullscreen(record, screenshot, root, shot["size"], report["selected_pid"])
+                        report["system_fullscreen_prompt"] = prompt
+                        if prompt.get("pid_check_attempted"):
+                            expected_pid_samples += 1
+                            if prompt["observed_pid_sample"] is not None:
+                                observed_pids.append(prompt["observed_pid_sample"])
                 record(f"{label}_activities", "shell", "dumpsys", "activity", "activities")
                 record(f"{label}_app_memory", "shell", "dumpsys", "meminfo", PACKAGE)
             if failure_diagnostic:
@@ -260,7 +330,7 @@ def collect(args):
             if (sample := pid_sample(pid)) is not None:
                 observed_pids.append(sample)
             if failure_diagnostic:
-                screenshot("failure", 0)
+                report["snapshots"].append(screenshot("failure", 0))
     finally:
         if stream_entry:
             stream_entry["stopped_by_collector"] = bool(stream and stream.poll() is None)
@@ -292,8 +362,10 @@ def collect(args):
                   and (entry["exit_code"] != 0 or entry["timed_out"])]
     if not stream_entry or not stream_entry.get("stopped_by_collector") or stream_entry["timed_out"]:
         incomplete.append("continuous_logcat")
-    if len(observed_pids) != len(capture_offsets) + 1:
+    if len(observed_pids) != expected_pid_samples:
         incomplete.append("pid_samples")
+    if "error" in report["system_fullscreen_prompt"].get("after_screenshot", {}):
+        incomplete.append("fullscreen_after_screenshot")
     report["incomplete_commands"] = incomplete
     if jni["status"] == "fail" or any(history[key] for key in
             ("termination_observed", "crash_observed", "selected_pid_changed", "multiple_app_pids_observed")):
@@ -312,7 +384,7 @@ def collect(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest="mode", required=True)
-    probe = modes.add_parser("probe", help="capture the fixed APK; never inject an action")
+    probe = modes.add_parser("probe", help="capture the fixed APK and prepare its known Android fullscreen tutorial")
     probe.add_argument("--apk", type=Path, required=True)
     probe.add_argument("--serial", required=True)
     probe.add_argument("--adb", default="adb")

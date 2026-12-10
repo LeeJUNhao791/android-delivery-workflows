@@ -3,7 +3,9 @@
 This first stage captures actual screenshots before choosing a fixed Settings
 open / Back action. The dedicated `luanti-ui-smoke.yml` workflow uses the same
 API 35 `google_apis_ps16k` x86_64 image, SwiftShader options and default memory
-settings as the existing Luanti selected-JNI workflow. It injects no input.
+settings as the existing Luanti selected-JNI workflow. Only the fixed Android
+fullscreen tutorial confirmation described below may receive input. No Luanti
+Settings navigation is performed and visual acceptance remains pending.
 The generic `runtime.py` protocol and its existing tests are unchanged.
 
 The current hosted experiment first records a **minimum guest boot age of
@@ -36,6 +38,44 @@ provides a local Back button. Actual screenshots must confirm their positions
 and visible results before that action is added. This does not launch a world,
 download a game, log into an account or invoke an explicit network action. It
 does not establish that background startup networking is disabled.
+
+## Fixed Android fullscreen tutorial preparation
+
+Run `48482703693/1` retained complete JNI evidence in PID 7418 and three
+640×320 images, all visibly covered by Android's first-fullscreen tutorial.
+That is not an unobstructed Luanti-menu result or proof that boot age caused
+the earlier transport behavior to improve.
+
+After saving `s05.png`, the probe makes one UIAutomator dump/pull and retains
+`system-ui/fullscreen-before.xml` plus its hash. The fixed detector requires
+exact `Viewing full screen` and one `Got it` node, both in package `android`,
+resource IDs `android:id/immersive_cling_title` and `android:id/ok`, an enabled
+clickable Android Button, and nonempty bounds wholly inside this PNG's size.
+The button center comes from the retained XML, not a hard-coded screen point.
+The original selected app PID must still be observed immediately before input.
+An observed PID replacement is still a failure and blocks the confirmation.
+
+The API 35 [ImmersiveModeConfirmation implementation](https://android.googlesource.com/platform/frameworks/base/+/android15-release/services/core/java/com/android/server/wm/ImmersiveModeConfirmation.java)
+uses the system UI context and core `immersive_mode_cling` layout. In this
+reference implementation, ContextImpl's system UI context retains the system
+LoadedApk package `android`; the core layout defines that title ID and `ok`
+Button. The actual future hierarchy must match this fixed identity. A different
+package, locale, ID, ambiguity, invalid bounds or missing title causes no tap.
+No generic text/coordinate interface or new dependency is introduced.
+
+On a match the script sends one confirmation tap, waits one second, and saves
+`screenshots/system-confirmation-after.png`. That extra image remains separate
+from the three scheduled probe snapshots. It records an input being sent, not
+successful dismissal or native-menu semantics. Root and independent acceptance
+must inspect the actual post-input image. Missing or unmatched dialogs remain
+recorded with visual acceptance pending. There is no repeated hierarchy dump at
+every frame and no retry or fallback tap.
+
+The collect-return time origin is unchanged. `s15.png` and `s30.png` retain their
+scheduled offsets and actual command/capture times, even if the hierarchy dump
+delays a capture. The observation window is not restarted. Continuous logs,
+all app PID history, strict JNI requirements and pending visual boundaries are
+unchanged. Settings/Back coordinates still await an unobstructed real image.
 
 ## Fixed probe and retained evidence
 

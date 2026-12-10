@@ -45,7 +45,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Collect startup diagnostics and actual screenshots without taps
+      - name: Capture screenshots and prepare the fixed Android fullscreen tutorial
         uses: reactivecircus/android-emulator-runner@e89f39f1abbbd05b1113a29cf4db69e7540cae5a # v2.37.0
         with:
           api-level: 35
@@ -93,7 +93,7 @@ jobs:
               Path('build/ui-probe-environment/setup-unable.json').write_text(json.dumps(report, indent=2) + '\n')
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as stream:
               stream.write(f"Luanti screenshot probe: **{report['status']}**\n\n{report['reason']}\n\n")
-              stream.write('CI completion records collection only. No input action or visual UI acceptance is claimed.\n')
+              stream.write('CI records collection only. Only an exact Android tutorial match may receive one tap; no Luanti Settings navigation or visual acceptance is claimed.\n')
               stream.write('Scope: unchanged x86_64 APK on the 16 KB emulator; no ARM, gameplay or all-library claim.\n')
           PY
       - name: Retain the frozen input, screenshots, raw diagnostics and image records

@@ -17,6 +17,10 @@ if SCRIPT.exists():
     smoke = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(smoke)
 
+FULLSCREEN_XML = '''<hierarchy><node package="android" resource-id="android:id/immersive_cling_title"
+text="Viewing full screen"/><node package="android" resource-id="android:id/ok" text="Got it"
+class="android.widget.Button" enabled="true" clickable="true" bounds="[475,166][546,214]"/></hierarchy>'''
+
 
 class LuantiSmokeTests(unittest.TestCase):
     def setUp(self):
@@ -221,6 +225,113 @@ class LuantiSmokeTests(unittest.TestCase):
             report = smoke.prepare(args, execute, lambda: elapsed[0], lambda _: None)
             self.assertEqual(report["status"], "unable")
             self.assertEqual(report["elapsed_runner_seconds"], 181)
+
+    def test_fullscreen_button_requires_fixed_android_identity(self):
+        self.assertTrue(hasattr(smoke, "fullscreen_button"), "Fixed fullscreen tutorial detector does not exist yet")
+        result = smoke.fullscreen_button(FULLSCREEN_XML, [640, 320])
+        self.assertEqual(result["status"], "matched")
+        self.assertEqual(result["center"], [510, 190])
+        self.assertEqual(result["bounds"], [475, 166, 546, 214])
+        for xml in (FULLSCREEN_XML.replace('package="android"', 'package="net.minetest.minetest"'),
+                    FULLSCREEN_XML.replace('android:id/ok', 'android:id/other'),
+                    FULLSCREEN_XML.replace('Viewing full screen', 'Other title'),
+                    FULLSCREEN_XML.replace('enabled="true"', 'enabled="false"'),
+                    FULLSCREEN_XML.replace('clickable="true"', 'clickable="false"')):
+            with self.subTest(xml=xml):
+                self.assertNotEqual(smoke.fullscreen_button(xml, [640, 320])["status"], "matched")
+
+    def test_fullscreen_button_rejects_invalid_and_outside_bounds(self):
+        self.assertTrue(hasattr(smoke, "fullscreen_button"), "Fixed fullscreen tutorial detector does not exist yet")
+        for bounds in ("[-1,166][546,214]", "[475,214][546,166]", "[475,166][475,214]",
+                       "[475,166][641,214]", "[475,166][546,321]", "not bounds"):
+            with self.subTest(bounds=bounds):
+                xml = FULLSCREEN_XML.replace("[475,166][546,214]", bounds)
+                self.assertNotEqual(smoke.fullscreen_button(xml, [640, 320])["status"], "matched")
+
+    def test_fullscreen_button_rejects_ambiguous_or_missing_nodes(self):
+        self.assertTrue(hasattr(smoke, "fullscreen_button"), "Fixed fullscreen tutorial detector does not exist yet")
+        for xml in ("<hierarchy/>", "malformed XML", FULLSCREEN_XML.replace('</hierarchy>',
+                    '<node text="Got it" package="android"/></hierarchy>')):
+            with self.subTest(xml=xml):
+                self.assertNotEqual(smoke.fullscreen_button(xml, [640, 320])["status"], "matched")
+
+    def fullscreen_transport(self, xml, pid):
+        calls = []
+
+        def step(name, *argv):
+            calls.append((name, argv))
+            if name == "fullscreen_pull":
+                Path(argv[-1]).write_text(xml, encoding="utf-8")
+            return {"name": name, "argv": list(argv), "exit_code": 0, "timed_out": False,
+                    "stdout": pid + "\n" if name == "fullscreen_pid" else "", "stderr": ""}
+        return calls, step
+
+    def test_fullscreen_handler_does_not_tap_a_nonmatching_dialog(self):
+        self.assertTrue(hasattr(smoke, "acknowledge_fullscreen"), "Fixed fullscreen tutorial handler does not exist yet")
+        with TemporaryDirectory() as directory:
+            calls, step = self.fullscreen_transport("<hierarchy/>", "7418")
+            result = smoke.acknowledge_fullscreen(step, lambda *a: self.fail("No post-tap image without tap"),
+                                                 Path(directory), [640, 320], "7418")
+            self.assertFalse(result["input_sent"])
+            self.assertEqual([name for name, _ in calls], ["fullscreen_dump", "fullscreen_pull"])
+
+    def test_fullscreen_handler_blocks_a_changed_pid(self):
+        self.assertTrue(hasattr(smoke, "acknowledge_fullscreen"), "Fixed fullscreen tutorial handler does not exist yet")
+        with TemporaryDirectory() as directory:
+            calls, step = self.fullscreen_transport(FULLSCREEN_XML, "9999")
+            result = smoke.acknowledge_fullscreen(step, lambda *a: self.fail("No image without tap"),
+                                                 Path(directory), [640, 320], "7418")
+            self.assertFalse(result["input_sent"])
+            self.assertEqual(result["observed_pid_sample"], "9999")
+            self.assertNotIn("fullscreen_confirm_tap", [name for name, _ in calls])
+
+    def test_fullscreen_handler_sends_one_fixed_confirmation_and_retains_after_image(self):
+        self.assertTrue(hasattr(smoke, "acknowledge_fullscreen"), "Fixed fullscreen tutorial handler does not exist yet")
+        with TemporaryDirectory() as directory:
+            calls, step = self.fullscreen_transport(FULLSCREEN_XML, "7418")
+            captures = []
+
+            def capture(label, offset):
+                captures.append((label, offset))
+                return {"file": "screenshots/system-confirmation-after.png"}
+
+            with patch.object(smoke.time, "sleep") as sleep:
+                result = smoke.acknowledge_fullscreen(step, capture, Path(directory), [640, 320], "7418")
+            self.assertTrue(result["input_sent"])
+            self.assertEqual([argv for name, argv in calls if name == "fullscreen_confirm_tap"],
+                             [("shell", "input", "tap", "510", "190")])
+            self.assertEqual(captures, [("system-confirmation-after", 5)])
+            self.assertEqual(result["after_screenshot"]["file"], "screenshots/system-confirmation-after.png")
+            sleep.assert_called_once_with(1)
+
+    def test_system_confirmation_keeps_the_three_original_probe_images(self):
+        self.assertTrue(hasattr(smoke, "acknowledge_fullscreen"), "Fixed fullscreen tutorial handler does not exist yet")
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            args = SimpleNamespace(output=root / "probe", apk=root / "synthetic.apk", adb="must-not-execute", serial="emulator-5554")
+            args.apk.write_bytes(b"synthetic input")
+            jni = {"status": "pass", "environment": {"type": "emulator", "page_size": 16384},
+                   "artifact": {"installed_sha256": smoke.APK_SHA256}, "scope": {"pid": "7418", "native_sha256": smoke.NATIVE_SHA256},
+                   "commands": []}
+
+            def transport(name, argv, timeout):
+                if name == "fullscreen_pull":
+                    Path(argv[-1]).write_text(FULLSCREEN_XML, encoding="utf-8")
+                elif name.endswith("_pull"):
+                    Path(argv[-1]).write_bytes(b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + struct.pack(">II", 640, 320))
+                return {"name": name, "argv": argv, "exit_code": 0, "timed_out": False,
+                        "stdout": "7418\n" if name.endswith("_pid") else "", "stderr": ""}
+
+            with patch.object(smoke.runtime, "collect", return_value=jni), \
+                    patch.object(smoke.runtime, "verify_report", return_value={"status": "pass"}), \
+                    patch.object(smoke.runtime, "run_command", side_effect=transport), patch.object(smoke.time, "sleep"):
+                report = smoke.collect(args)
+            self.assertEqual([shot["file"] for shot in report["snapshots"]],
+                             ["screenshots/s05.png", "screenshots/s15.png", "screenshots/s30.png"])
+            self.assertTrue(report["system_fullscreen_prompt"]["input_sent"])
+            self.assertTrue((args.output / "screenshots/system-confirmation-after.png").is_file())
+            self.assertNotIn("pid_samples", report["incomplete_commands"])
+            self.assertFalse(report["boundaries"]["ui_smoke_passed"])
 
 
 if __name__ == "__main__":
