@@ -121,6 +121,53 @@ def acknowledge_fullscreen(step, screenshot, root, size, selected_pid):
     return result
 
 
+def settings_back_scenario(step, screenshot, selected_pid):
+    result = {"status": "unable", "visual_status": "pending", "snapshots": [], "observed_pid_samples": [],
+              "settings_point": [541, 41], "back_keyevent": 4, "post_return_capture_minimum_seconds": 30,
+              "reason": "Required current capture or original PID is unavailable; no next input sent."}
+
+    def capture(label):
+        shot = screenshot(label, None)
+        completed = time.monotonic()
+        completed_utc = datetime.now(timezone.utc).isoformat()
+        result["snapshots"].append(shot)
+        pid = pid_sample(step(f"{label}_pid", "shell", "pidof", PACKAGE))
+        result["observed_pid_samples"].append(pid)
+        return (shot["capture_commands_succeeded"] and shot.get("size") == [640, 320]
+                and "error" not in shot and pid == selected_pid), completed, completed_utc
+
+    valid, _, _ = capture("menu-before-settings")
+    if not valid:
+        return result
+    tap = step("settings_open_tap", "shell", "input", "tap", "541", "41")
+    time.sleep(1)
+    valid, _, _ = capture("settings")
+    if tap["exit_code"] != 0 or tap["timed_out"]:
+        result["reason"] = "Settings tap command is incomplete; no Back input sent."
+        return result
+    if not valid:
+        return result
+    back = step("settings_back_key", "shell", "input", "keyevent", "4")
+    back_completed = time.monotonic()
+    result["back_command_completed_runner_utc"] = datetime.now(timezone.utc).isoformat()
+    time.sleep(1)
+    valid, returned_at, returned_utc = capture("returned-menu")
+    result["returned_capture_completed_runner_utc"] = returned_utc
+    if back["exit_code"] != 0 or back["timed_out"]:
+        result["reason"] = "Back command is incomplete; final observation not completed."
+        return result
+    if not valid:
+        return result
+    time.sleep(max(0, returned_at + 30 - time.monotonic()))
+    valid, final_at, final_utc = capture("returned-menu-30s")
+    result.update(post_back_observation_elapsed_seconds=round(final_at - back_completed, 3),
+                  post_return_capture_observation_elapsed_seconds=round(final_at - returned_at, 3),
+                  final_capture_completed_runner_utc=final_utc)
+    if valid and final_at - returned_at >= 30:
+        result.update(status="pending_visual", reason="Fixed inputs and required evidence retained; actual Settings and returned-menu scenes require visual review.")
+    return result
+
+
 def write_manifest(root):
     files = sorted(path for path in root.rglob("*") if path.is_file() and path.name != "SHA256SUMS")
     (root / "SHA256SUMS").write_text("".join(
@@ -201,12 +248,13 @@ def collect(args):
     root = args.output.resolve()
     root.mkdir(parents=True, exist_ok=False)
     (root / "screenshots").mkdir()
-    report = {"schema": SCHEMA, "status": "unable", "visual_status": "pending", "scenario": "probe_with_fixed_android_tutorial_preparation",
+    report = {"schema": SCHEMA, "status": "unable", "visual_status": "pending", "scenario": "fixed_settings_back_with_android_tutorial_preparation",
               "reason": "Probe has not completed.", "selected_pid": None, "snapshots": [], "commands": [],
               "clock_basis": "Offsets use runner monotonic time since runtime.collect returned, not device JNI event time.",
               "boundaries": {"ui_smoke_passed": False, "physical_device_verified": False,
                              "all_native_libraries_loaded": False, "gameplay_verified": False}}
     report["system_fullscreen_prompt"] = {"status": "not_attempted", "input_sent": False}
+    report["settings_back"] = {"status": "not_attempted", "visual_status": "pending"}
     prefix = [args.adb, "-s", args.serial]
     collected_at = None
     stream = None
@@ -244,7 +292,8 @@ def collect(args):
                 "capture_commands_succeeded": all(entry["exit_code"] == 0 and not entry["timed_out"] for entry in (captured, pulled)),
                 "captured_runner_elapsed_seconds": round(time.monotonic() - collected_at, 3),
                 "capture_phase": ("after_final_health" if label == "failure" else
-                                  "after_system_confirmation" if label == "system-confirmation-after" else "scheduled_offset")}
+                                  "after_system_confirmation" if label == "system-confirmation-after" else
+                                  "fixed_settings_back" if offset is None else "scheduled_offset")}
         try:
             shot.update(size=png_size(local.read_bytes()), sha256=runtime.sha256(local))
         except (OSError, ValueError) as error:
@@ -316,6 +365,11 @@ def collect(args):
                                 observed_pids.append(prompt["observed_pid_sample"])
                 record(f"{label}_activities", "shell", "dumpsys", "activity", "activities")
                 record(f"{label}_app_memory", "shell", "dumpsys", "meminfo", PACKAGE)
+            if not failure_diagnostic:
+                report["settings_back"] = settings_back_scenario(record, screenshot, report["selected_pid"])
+                samples = report["settings_back"]["observed_pid_samples"]
+                expected_pid_samples += len(samples)
+                observed_pids.extend(sample for sample in samples if sample is not None)
             if failure_diagnostic:
                 for suffix, command in (
                     ("state", ("get-state",)), ("adb_version", ("version",)),
@@ -386,6 +440,8 @@ def collect(args):
         incomplete.append("pid_samples")
     if "error" in report["system_fullscreen_prompt"].get("after_screenshot", {}):
         incomplete.append("fullscreen_after_screenshot")
+    if report["settings_back"]["status"] != "pending_visual":
+        incomplete.append("settings_back_scenario")
     report["incomplete_commands"] = incomplete
     if jni["status"] == "fail" or any(history[key] for key in
             ("termination_observed", "crash_observed", "selected_pid_changed", "multiple_app_pids_observed")):
@@ -395,7 +451,7 @@ def collect(args):
           or len(report["snapshots"]) != len(OFFSETS) or any("error" in shot for shot in report["snapshots"])):
         report.update(status="unable", reason="Required JNI, startup/segmented log, diagnostics or screenshot evidence is incomplete.")
     else:
-        report.update(status="pending_visual", reason="Probe evidence captured; actual screenshots require review before choosing the Settings/Back action.")
+        report.update(status="pending_visual", reason="JNI and fixed Settings/Back evidence captured; actual scenes require visual review before UI acceptance.")
     runtime.save_report(report, root / "observation")
     write_manifest(root)
     return report
@@ -404,7 +460,7 @@ def collect(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest="mode", required=True)
-    probe = modes.add_parser("probe", help="capture the fixed APK and prepare its known Android fullscreen tutorial")
+    probe = modes.add_parser("probe", help="capture fixed Settings/Back evidence after Android tutorial preparation")
     probe.add_argument("--apk", type=Path, required=True)
     probe.add_argument("--serial", required=True)
     probe.add_argument("--adb", default="adb")

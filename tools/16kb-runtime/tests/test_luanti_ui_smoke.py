@@ -363,8 +363,9 @@ class LuantiSmokeTests(unittest.TestCase):
                 self.assertFalse(report["system_fullscreen_prompt"]["input_sent"])
                 self.assertNotIn("fullscreen_confirm_tap", [entry["name"] for entry in report["commands"]])
 
-    def segmented_fixture(self, root, status="pass", early_death=False, startup=True):
+    def segmented_fixture(self, root, status="pass", early_death=False, startup=True, settings_pid=None):
         events = []
+        clock = [100.0]
         state = {"core_done": False, "verified": False, "running": False}
         prefix = "12-10 10:00:00.001   500   501 I ActivityManager: "
         core_log = prefix + "Start proc 7418:net.minetest.minetest/u0a207 for next-top-activity\n" if startup else ""
@@ -382,6 +383,8 @@ class LuantiSmokeTests(unittest.TestCase):
             elif name.endswith("_pull"):
                 Path(argv[-1]).write_bytes(b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + struct.pack(">II", 640, 320))
             stdout = core_log if name == "logcat" else final_log if name == "final_logcat" else "7418\n" if name.endswith("_pid") else ""
+            if name == "settings_pid" and settings_pid is not None:
+                stdout = settings_pid + "\n"
             return {"name": name, "argv": list(argv), "exit_code": 0, "timed_out": False,
                     "stdout": stdout, "stderr": "", "started_at": "synthetic-test", "duration_seconds": 0}
 
@@ -425,7 +428,9 @@ class LuantiSmokeTests(unittest.TestCase):
         with patch.object(smoke.runtime, "collect", side_effect=core), \
                 patch.object(smoke.runtime, "verify_report", side_effect=verify), \
                 patch.object(smoke.runtime, "run_command", side_effect=transport), \
-                patch.object(smoke.subprocess, "Popen", side_effect=start), patch.object(smoke.time, "sleep"):
+                patch.object(smoke.subprocess, "Popen", side_effect=start), \
+                patch.object(smoke.time, "monotonic", side_effect=lambda: clock[0]), \
+                patch.object(smoke.time, "sleep", side_effect=lambda seconds: clock.__setitem__(0, clock[0] + seconds)):
             report = smoke.collect(args)
         return report, events
 
@@ -468,6 +473,92 @@ class LuantiSmokeTests(unittest.TestCase):
             report, _ = self.segmented_fixture(Path(directory), startup=False)
         self.assertEqual(report["status"], "unable")
         self.assertIn("selected_pid_start_event", report["incomplete_commands"])
+
+    def settings_fixture(self, bad_capture=None, changed_pid=None, failed_input=None):
+        self.assertTrue(hasattr(smoke, "settings_back_scenario"), "Fixed Settings/Back scenario does not exist yet")
+        events = []
+        clock = [100.0]
+
+        def step(name, *argv):
+            events.append((name, argv))
+            return {"name": name, "argv": list(argv), "exit_code": 1 if failed_input == (name, "exit") else 0,
+                    "timed_out": failed_input == (name, "timeout"), "stderr": "",
+                    "stdout": ("9999" if changed_pid == name else "7418") if name.endswith("_pid") else ""}
+
+        def capture(label, offset):
+            events.append(("capture", label))
+            clock[0] += 0.25
+            shot = {"file": f"screenshots/{label}.png", "capture_commands_succeeded": True, "size": [640, 320]}
+            if bad_capture and bad_capture[0] == label:
+                if bad_capture[1] == "size":
+                    shot["size"] = [320, 640]
+                elif bad_capture[1] == "error":
+                    shot["error"] = "Synthetic PNG unavailable"
+                else:
+                    shot["capture_commands_succeeded"] = False
+            return shot
+
+        def sleep(seconds):
+            events.append(("sleep", seconds))
+            clock[0] += seconds
+
+        with patch.object(smoke.time, "monotonic", side_effect=lambda: clock[0]), patch.object(smoke.time, "sleep", side_effect=sleep):
+            result = smoke.settings_back_scenario(step, capture, "7418")
+        return result, events
+
+    def test_fixed_settings_back_retains_images_inputs_and_back_completion_clock(self):
+        result, events = self.settings_fixture()
+        self.assertEqual(result["status"], "pending_visual")
+        self.assertEqual(result["visual_status"], "pending")
+        self.assertEqual([value for name, value in events if name == "capture"],
+                         ["menu-before-settings", "settings", "returned-menu", "returned-menu-30s"])
+        self.assertEqual([value for name, value in events if name == "settings_open_tap"], [("shell", "input", "tap", "541", "41")])
+        self.assertEqual([value for name, value in events if name == "settings_back_key"], [("shell", "input", "keyevent", "4")])
+        self.assertEqual([value for name, value in events if name == "sleep"], [1, 1, 30])
+        self.assertEqual(result["post_back_observation_elapsed_seconds"], 31.5)
+        self.assertEqual(result["post_return_capture_observation_elapsed_seconds"], 30.25)
+        self.assertEqual(result["observed_pid_samples"], ["7418"] * 4)
+
+    def test_settings_inputs_require_current_successful_640x320_capture(self):
+        for label in ("menu-before-settings", "settings"):
+            for issue in ("commands", "size", "error"):
+                with self.subTest(label=label, issue=issue):
+                    result, events = self.settings_fixture(bad_capture=(label, issue))
+                    self.assertEqual(result["status"], "unable")
+                    names = [name for name, _ in events]
+                    self.assertNotIn("settings_open_tap" if label == "menu-before-settings" else "settings_back_key", names)
+
+    def test_settings_pid_change_blocks_next_input_and_retains_sample(self):
+        for pid_name, blocked in (("menu-before-settings_pid", "settings_open_tap"), ("settings_pid", "settings_back_key")):
+            with self.subTest(pid=pid_name):
+                result, events = self.settings_fixture(changed_pid=pid_name)
+                self.assertEqual(result["status"], "unable")
+                self.assertIn("9999", result["observed_pid_samples"])
+                self.assertNotIn(blocked, [name for name, _ in events])
+
+    def test_failed_settings_input_retains_diagnostic_image_without_next_input(self):
+        for issue in ("exit", "timeout"):
+            with self.subTest(issue=issue):
+                result, events = self.settings_fixture(failed_input=("settings_open_tap", issue))
+                self.assertEqual(result["status"], "unable")
+                self.assertIn(("capture", "settings"), events)
+                self.assertNotIn("settings_back_key", [name for name, _ in events])
+
+    def test_incomplete_post_back_evidence_cannot_be_pending_visual(self):
+        for label in ("returned-menu", "returned-menu-30s"):
+            with self.subTest(label=label):
+                result, _ = self.settings_fixture(bad_capture=(label, "commands"))
+                self.assertEqual(result["status"], "unable")
+
+    def test_settings_scenario_runs_before_stream_stop_and_pid_replacement_still_fails(self):
+        with TemporaryDirectory() as directory:
+            report, events = self.segmented_fixture(Path(directory), settings_pid="9999")
+        self.assertIn("settings_back", report)
+        self.assertEqual(report["status"], "fail")
+        self.assertTrue(report["process_history"]["selected_pid_changed"])
+        names = [event[0] for event in events]
+        self.assertLess(names.index("settings_open_tap"), names.index("stream_stop"))
+        self.assertNotIn("settings_back_key", names)
 
 
 if __name__ == "__main__":

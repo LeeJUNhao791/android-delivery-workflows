@@ -1,11 +1,11 @@
-# Luanti rendered UI probe
+# Luanti Settings / Back UI smoke evidence
 
-This first stage captures actual screenshots before choosing a fixed Settings
-open / Back action. The dedicated `luanti-ui-smoke.yml` workflow uses the same
+This fixed scenario captures the first screen, opens Settings once and sends
+standard Android Back once. The dedicated `luanti-ui-smoke.yml` workflow uses the same
 API 35 `google_apis_ps16k` x86_64 image, SwiftShader options and default memory
-settings as the existing Luanti selected-JNI workflow. Only the fixed Android
-fullscreen tutorial confirmation described below may receive input. No Luanti
-Settings navigation is performed and visual acceptance remains pending.
+settings as the existing Luanti selected-JNI workflow. It may first confirm the
+exact Android fullscreen tutorial described below. All actual Settings and
+returned-menu scenes require manual visual review; CI does not accept them.
 The generic `runtime.py` protocol and its existing tests are unchanged.
 
 The current hosted experiment first records a **minimum guest boot age of
@@ -33,8 +33,9 @@ That event cannot establish a rendered first screen. In the pinned source,
 [the main menu](https://github.com/luanti-org/luanti/blob/d4692a50d06084b2ad422a8c6b050693563225af/builtin/mainmenu/init.lua)
 provides `open_settings`; the
 [settings dialog](https://github.com/luanti-org/luanti/blob/d4692a50d06084b2ad422a8c6b050693563225af/builtin/common/settings/dlg_settings.lua)
-provides a local Back button. Actual screenshots must confirm their positions
-and visible results before that action is added. This does not launch a world,
+provides local return handling. The fixed gear point comes from an actually
+reviewed menu, while standard Android Back has source support through SDL's
+AC_BACK / Irrlicht ESC mapping and dialog parent restoration. This does not launch a world,
 download a game, log into an account or invoke an explicit network action. It
 does not establish that background startup networking is disabled.
 
@@ -73,8 +74,40 @@ every frame and no retry or fallback tap.
 The collect-return time origin is unchanged. `s15.png` and `s30.png` retain their
 scheduled offsets and actual command/capture times, even if the hierarchy dump
 delays a capture. The observation window is not restarted. Segmented logs,
-all app PID history, strict JNI requirements and pending visual boundaries are
-unchanged. Settings/Back coordinates still await an unobstructed real image.
+all app PID history, strict JNI requirements and pending visual boundaries remain.
+
+## Fixed Settings / Back sequence
+
+Run `48492593583/1` retained complete JNI evidence in PID10118 and an actual
+640x320 unobstructed menu after the tutorial confirmation. Root reviewed all
+four images. The observed top-right Settings gear supplies fixed point
+`(541,41)`; this does not establish a Settings-open or Back result yet.
+
+After `s30`, save fresh `menu-before-settings.png` and query the original PID.
+Only if this attempt's screencap and pull both succeed without timeout, its
+PNG has dimensions640x320 and that PID matches, send one tap at the fixed gear.
+After one second save `settings.png` and query the PID again. The same current
+capture/dimension/PID gate must pass, and the tap command must have completed,
+before one `input keyevent4` is sent. A failed input still gets its immediate
+diagnostic image but cannot authorize the next input.
+
+Record actual Back-command completion. After one second save
+`returned-menu.png` and query the PID. If the command and current evidence are
+complete, retain the first returned screenshot's completion as a second clock
+origin and wait until at least30 seconds after it before saving
+`returned-menu-30s.png` and querying the PID. Record both actual final-image
+deltas: after Back completion and after returned-image completion. The original
+collect-return clock and5/15/30 offsets are unchanged. The post-JNI stream stays
+open through this sequence, then stops/is waited before the final dump.
+
+Each image, input argv/exit/timeout, command UTC start/duration, actual delay and
+PID sample is retained. A replacement/death remains `fail`; incomplete evidence
+remains `unable`. A PNG header, live PID or successful injected input cannot
+prove the app handled Settings or returned to its menu. The machine can only
+produce `pending_visual`. Root and an independent reviewer must inspect every
+actual frame and reject UI acceptance if any scene is wrong. No classifier,
+native UIAutomator semantic assumption, extra navigation, game/download/account
+action or runtime source modification is used.
 
 ## Fixed probe and retained evidence
 
@@ -152,13 +185,12 @@ is not claimed to be gapless.
 No finite probe establishes long-term stability; missing log events are not
 proof that an unobserved event never occurred.
 
-The next stage requires Root and independent acceptance to inspect real images,
-freeze the displayed Settings and Back positions, and retain before/action/after
-screenshots for the repeatable fixed script. Input-command success or a native
-surface in UIautomator alone cannot prove the app handled that operation. A
-30-second post-return observation must retain the original selected PID and all
-same-package history from launch. No ARM hardware, all-library or gameplay
-acceptance follows from this x86_64 menu scenario.
+Acceptance requires Root and independent review of the real first-screen,
+Settings, returned-menu and final images. The30-second observation after the
+first retained return image must preserve the original PID and all observed
+same-package history from launch. Input-command success or a native surface in
+UIAutomator alone cannot prove the app handled the operation. No ARM hardware,
+all-library or gameplay acceptance follows from this x86_64 menu scenario.
 
 ## Earlier PID reclamation
 
@@ -214,7 +246,8 @@ Run `48487917849/1` still observed ADB offline after the 120-second condition,
 with incomplete JNI logging, no selected PID and no screenshot or input. This
 shows that boot age alone is not sufficient to avoid the interruption. The
 next experiment changes only collector log-reader scheduling as described
-above, while retaining the preparation condition. Observer interference is a
-hypothesis, not an established cause. Another interruption does not justify
+above, while retaining the preparation condition. Run `48492593583/1` collected
+JNI and visible-menu evidence under that schedule; it does not isolate reader
+interference as a cause. Another interruption does not justify
 repeating the same candidate until a green result appears. Earlier failures
 and the successful JNI-only control remain separate evidence.

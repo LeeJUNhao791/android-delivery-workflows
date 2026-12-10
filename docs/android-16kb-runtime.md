@@ -180,6 +180,9 @@ function and marker string and has SHA-256
 A passing report covers that native entry in the installed x86_64 release.
 Rendering, gameplay, other libraries and ARM hardware require separate evidence.
 
+The separate [Luanti Settings/Back UI smoke guide](luanti-ui-smoke.md) describes
+the fixed local action, retained screenshots and required manual visual review.
+
 中文：仅在实际观测到 `PAGE_SIZE=16384`、安装包哈希一致、启动成功、指定进程
 出现经过源码核对的 JNI 日志事件时，才对该路径记 `pass`。4 KB、不支持、
 超时或无事件记 `unable`，实际安装/启动/崩溃失败记 `fail`；模拟器不替代 ARM
