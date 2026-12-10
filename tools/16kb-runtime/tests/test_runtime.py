@@ -22,7 +22,7 @@ class RuntimeTests(unittest.TestCase):
         self.temp = TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.apk = self.root / "input.apk"
+        self.apk = (self.root / "input.apk").resolve()
         with zipfile.ZipFile(self.apk, "w") as archive:
             archive.writestr("lib/x86_64/libhello-jnicallback.so", b"synthetic unit-test input")
         self.args = SimpleNamespace(
