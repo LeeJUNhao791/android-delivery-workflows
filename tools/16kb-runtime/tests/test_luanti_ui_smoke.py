@@ -333,6 +333,36 @@ class LuantiSmokeTests(unittest.TestCase):
             self.assertNotIn("pid_samples", report["incomplete_commands"])
             self.assertFalse(report["boundaries"]["ui_smoke_passed"])
 
+    def test_failed_or_timed_out_current_s05_capture_cannot_authorize_input(self):
+        for failed_name, exit_code, timed_out in (("s05_screencap", 1, False), ("s05_screencap", 0, True),
+                                                 ("s05_pull", 1, False), ("s05_pull", 0, True)):
+            with self.subTest(command=failed_name, exit_code=exit_code, timed_out=timed_out), TemporaryDirectory() as directory:
+                root = Path(directory)
+                args = SimpleNamespace(output=root / "probe", apk=root / "synthetic.apk", adb="must-not-execute", serial="emulator-5554")
+                args.apk.write_bytes(b"synthetic input")
+                jni = {"status": "pass", "environment": {"type": "emulator", "page_size": 16384},
+                       "artifact": {"installed_sha256": smoke.APK_SHA256},
+                       "scope": {"pid": "7418", "native_sha256": smoke.NATIVE_SHA256}, "commands": []}
+
+                def transport(name, argv, timeout):
+                    if name == "fullscreen_pull":
+                        Path(argv[-1]).write_text(FULLSCREEN_XML, encoding="utf-8")
+                    elif name.endswith("_pull"):
+                        # A stale or partial pull can still leave a parseable PNG header.
+                        Path(argv[-1]).write_bytes(b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + struct.pack(">II", 640, 320))
+                    return {"name": name, "argv": argv, "exit_code": exit_code if name == failed_name else 0,
+                            "timed_out": timed_out if name == failed_name else False,
+                            "stdout": "7418\n" if name.endswith("_pid") else "", "stderr": ""}
+
+                with patch.object(smoke.runtime, "collect", return_value=jni), \
+                        patch.object(smoke.runtime, "verify_report", return_value={"status": "pass"}), \
+                        patch.object(smoke.runtime, "run_command", side_effect=transport), patch.object(smoke.time, "sleep"):
+                    report = smoke.collect(args)
+                self.assertEqual(report["snapshots"][0]["size"], [640, 320])
+                self.assertFalse(report["snapshots"][0]["capture_commands_succeeded"])
+                self.assertFalse(report["system_fullscreen_prompt"]["input_sent"])
+                self.assertNotIn("fullscreen_confirm_tap", [entry["name"] for entry in report["commands"]])
+
 
 if __name__ == "__main__":
     unittest.main()

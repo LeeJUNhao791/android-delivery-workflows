@@ -237,10 +237,11 @@ def collect(args):
 
     def screenshot(label, offset):
         remote = f"/data/local/tmp/luanti-ui-probe-{label}.png"
-        record(f"{label}_screencap", "shell", "screencap", "-p", remote)
+        captured = record(f"{label}_screencap", "shell", "screencap", "-p", remote)
         local = root / "screenshots" / f"{label}.png"
-        record(f"{label}_pull", "pull", remote, str(local))
+        pulled = record(f"{label}_pull", "pull", remote, str(local))
         shot = {"offset_seconds": offset, "file": f"screenshots/{label}.png",
+                "capture_commands_succeeded": all(entry["exit_code"] == 0 and not entry["timed_out"] for entry in (captured, pulled)),
                 "captured_runner_elapsed_seconds": round(time.monotonic() - collected_at, 3),
                 "capture_phase": ("after_final_health" if label == "failure" else
                                   "after_system_confirmation" if label == "system-confirmation-after" else "scheduled_offset")}
@@ -305,7 +306,8 @@ def collect(args):
                 if not failure_diagnostic:
                     shot = screenshot(label, offset)
                     report["snapshots"].append(shot)
-                    if offset == OFFSETS[0] and "size" in shot and pid_sample(pid) == report["selected_pid"]:
+                    if (offset == OFFSETS[0] and shot["capture_commands_succeeded"] and "size" in shot
+                            and pid_sample(pid) == report["selected_pid"]):
                         prompt = acknowledge_fullscreen(record, screenshot, root, shot["size"], report["selected_pid"])
                         report["system_fullscreen_prompt"] = prompt
                         if prompt.get("pid_check_attempted"):
