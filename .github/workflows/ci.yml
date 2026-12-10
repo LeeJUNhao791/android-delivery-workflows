@@ -10,6 +10,22 @@ permissions:
   contents: read
 
 jobs:
+  runtime-protocol:
+    name: Runtime evidence protocol tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - run: python -B -m unittest discover -s tools/16kb-runtime/tests -v
+
   example:
     runs-on: ubuntu-24.04
     timeout-minutes: 20

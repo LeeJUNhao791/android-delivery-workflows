@@ -42,6 +42,11 @@ python tools/aab-preflight/preflight.py candidate.aab --expect release.json --bu
 输入无效及无适用库四种结果，并在 Actions 摘要和 JSON 报告中展示单一候选、
 多个候选和未知 AAR 来源。
 
+## 16 KB 运行证据
+
+[运行证据协议与可复用 CI](docs/android-16kb-runtime.md)在 16 KB 模拟器中实际安装、
+启动并观察一个指定 JNI 事件。结果与静态检查、ARM 真机验收分别记录。
+
 ## BLE 计数器示例
 
 Kotlin 示例扫描 Windows BLE 外设，读取计数、订阅通知，并在断连后重试。查看 [BLE 验收 SOP](docs/ble-recovery.zh-CN.md)和[真机记录](docs/ble-evidence.md)。Pixel 4 XL 自动恢复订阅并在 11.643 秒内收到新通知。Kalama 首次连接返回 GATT 133。

@@ -1,0 +1,120 @@
+name: Selected JNI path on a 16 KB emulator
+
+on:
+  workflow_call:
+    inputs:
+      artifact-name:
+        description: Same-run artifact containing app.apk
+        type: string
+        required: true
+      expected-sha256:
+        description: SHA-256 exported by the APK producer
+        type: string
+        required: true
+      component:
+        type: string
+        required: true
+      library:
+        description: Selected native library basename
+        type: string
+        required: true
+      probe-log-tag:
+        type: string
+        required: true
+      probe-log-message:
+        description: Exact message mapped to the selected JNI path by the caller
+        type: string
+        required: true
+      report-name:
+        type: string
+        default: android-16kb-runtime
+
+permissions:
+  contents: read
+
+jobs:
+  runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: runtime-tool
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: candidate
+      - name: Enable KVM for the disposable emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run the selected path on the 16 KB image
+        uses: reactivecircus/android-emulator-runner@e89f39f1abbbd05b1113a29cf4db69e7540cae5a # v2.37.0
+        env:
+          EXPECTED_SHA256: ${{ inputs.expected-sha256 }}
+          COMPONENT: ${{ inputs.component }}
+          LIBRARY: ${{ inputs.library }}
+          PROBE_TAG: ${{ inputs.probe-log-tag }}
+          PROBE_MESSAGE: ${{ inputs.probe-log-message }}
+        with:
+          api-level: 35
+          target: google_apis_ps16k
+          arch: x86_64
+          avd-name: selected-jni-16kb
+          emulator-boot-timeout: 600
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          pre-emulator-launch-script: |
+            mkdir -p build/runtime-environment
+            cp "$ANDROID_HOME/system-images/android-35/google_apis_ps16k/x86_64/source.properties" build/runtime-environment/
+            cp "$ANDROID_HOME/system-images/android-35/google_apis_ps16k/x86_64/package.xml" build/runtime-environment/
+            cp "$ANDROID_HOME/emulator/source.properties" build/runtime-environment/emulator-source.properties
+            cp "$ANDROID_HOME/emulator/package.xml" build/runtime-environment/emulator-package.xml
+          script: |
+            python -B runtime-tool/tools/16kb-runtime/runtime.py run --serial emulator-5554 --apk candidate/app.apk --expected-sha256 "$EXPECTED_SHA256" --image-id 'system-images;android-35;google_apis_ps16k;x86_64' --component "$COMPONENT" --library "$LIBRARY" --probe-log-tag "$PROBE_TAG" --probe-log-message "$PROBE_MESSAGE" --output build/runtime
+      - name: Verify saved runtime evidence
+        run: python -B runtime-tool/tools/16kb-runtime/runtime.py verify --report build/runtime/report.json --apk candidate/app.apk
+      - name: Record unavailable setup and summarize the observation
+        if: always()
+        env:
+          EXPECTED_SHA256: ${{ inputs.expected-sha256 }}
+        run: |
+          python - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          path = Path('build/runtime/report.json')
+          if not path.exists():
+              path.parent.mkdir(parents=True, exist_ok=True)
+              apk = Path('candidate/app.apk')
+              digest = hashlib.sha256(apk.read_bytes()).hexdigest() if apk.is_file() else None
+              path.write_text(json.dumps({
+                  'schema': 'android-16kb-runtime/v1', 'status': 'unable',
+                  'reason': 'Setup or emulator boot did not reach the collector; inspect this run log.',
+                  'run_id': os.environ['GITHUB_RUN_ID'],
+                  'artifact': {'path': str(apk), 'expected_sha256': os.environ['EXPECTED_SHA256'],
+                               'sha256_before': digest, 'sha256_after': digest, 'installed_sha256': None},
+                  'environment': {'type': 'unverified'}, 'commands': [],
+                  'boundaries': {'device_verified': False, 'physical_device_verified': False,
+                                 'all_native_libraries_loaded': False, 'static_report_modified': False},
+              }, indent=2) + '\n')
+          report = json.loads(path.read_text())
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as stream:
+              stream.write(f"Selected JNI runtime: **{report['status']}**\n\n{report['reason']}\n\n")
+              stream.write('Scope: caller-selected log event on an x86_64 emulator; no ARM hardware or all-library claim.\n')
+          PY
+      - name: Retain APK, raw runtime logs and image metadata
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.report-name }}
+          path: |
+            candidate/
+            build/runtime/
+            build/runtime-environment/
+          if-no-files-found: error

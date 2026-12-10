@@ -1,0 +1,126 @@
+name: Official JNI callback 16 KB runtime proof
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/android-16kb-runtime.yml'
+      - '.github/workflows/ndk-16kb-runtime-proof.yml'
+      - 'tools/16kb-runtime/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      apk-sha256: ${{ steps.apk.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: android/ndk-samples
+          ref: abb0d8ef36a5ee1be5cebc67025678f42970c393
+          path: ndk-samples
+          sparse-checkout: |
+            hello-jniCallback/app
+            base
+            build-logic
+            cmake
+            gradle
+          persist-credentials: false
+      - name: Get the published Toolkit APK provider exporter
+        uses: actions/checkout@v7
+        with:
+          repository: LeeJUNhao791/android-sdk-toolkit
+          ref: 8f011ba3032726ae6259a1e9df9b30c419d1dd0b # v0.15.0 source
+          path: toolkit-exporter
+          sparse-checkout: skills/apk-page-size-check/examples
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - name: Install the pinned sample toolchain
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "platforms;android-35" "build-tools;35.0.0" "ndk;29.0.14206865" "cmake;4.1.0"
+      - name: Build the unchanged sample for x86_64
+        working-directory: ndk-samples
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon --configure-on-demand --console=plain --stacktrace \
+            -I ../toolkit-exporter/skills/apk-page-size-check/examples/export-debug-native-provenance.init.gradle \
+            -PtoolkitProvenanceModule=:hello-jniCallback:app -Pandroid.injected.build.abi=x86_64 \
+            :hello-jniCallback:app:exportNativeProvenance 2>&1 | tee ../build-sample.log
+      - name: Freeze the fresh build output and its identity
+        id: apk
+        run: |
+          python - <<'PY'
+          import hashlib, io, json, os, zipfile
+          from pathlib import Path
+          selected = [line.removeprefix('APK: ') for line in Path('build-sample.log').read_text().splitlines() if line.startswith('APK: ')]
+          assert len(selected) == 1, 'Expected one provider-selected APK'
+          apk = Path(selected[0])
+          assert apk.is_absolute(), 'Expected an absolute provider-selected APK'
+          metadata_path = apk.parent / 'output-metadata.json'
+          metadata_bytes = metadata_path.read_bytes()
+          metadata = json.loads(metadata_bytes)
+          assert metadata['artifactType']['type'] == 'APK', 'Expected APK metadata'
+          assert metadata['applicationId'] == 'com.example.hellojnicallback', 'Unexpected applicationId'
+          assert metadata['variantName'] == 'debug', 'Unexpected variantName'
+          assert len(metadata['elements']) == 1, 'Expected one APK metadata element'
+          listed = Path(metadata['elements'][0]['outputFile'])
+          listed = listed if listed.is_absolute() else apk.parent / listed
+          assert listed.resolve() == apk.resolve(), 'Metadata APK differs from provider-selected APK'
+          apk_bytes = apk.read_bytes()
+          with zipfile.ZipFile(io.BytesIO(apk_bytes)) as archive:
+              abis = {name.split('/')[1] for name in archive.namelist() if name.startswith('lib/') and name.endswith('.so')}
+              assert abis == {'x86_64'}, f'Expected only x86_64, observed {abis}'
+          destination = Path('candidate')
+          destination.mkdir()
+          (destination / 'app.apk').write_bytes(apk_bytes)
+          (destination / 'agp-output-metadata.json').write_bytes(metadata_bytes)
+          digest = hashlib.sha256((destination / 'app.apk').read_bytes()).hexdigest()
+          assert digest == hashlib.sha256(apk_bytes).hexdigest(), 'Copied APK hash differs'
+          (destination / 'build-source.json').write_text(json.dumps({
+              'repository': 'https://github.com/android/ndk-samples',
+              'commit': 'abb0d8ef36a5ee1be5cebc67025678f42970c393',
+              'apk_sha256': digest, 'abi': 'x86_64', 'original_output': str(apk),
+              'application_id': metadata['applicationId'], 'variant': metadata['variantName'],
+              'metadata_path': str(metadata_path), 'metadata_sha256': hashlib.sha256(metadata_bytes).hexdigest(),
+              'toolkit_exporter_commit': '8f011ba3032726ae6259a1e9df9b30c419d1dd0b',
+              'scope': 'Unchanged official Hello JNI Callback, explicit deployment ABI.',
+          }, indent=2) + '\n')
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as stream:
+              stream.write(f'sha256={digest}\n')
+          PY
+      - name: Save runtime input
+        uses: actions/upload-artifact@v7
+        with:
+          name: official-jni-runtime-input
+          path: candidate/
+          if-no-files-found: error
+      - name: Preserve the original build output
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: official-jni-build-log
+          path: build-sample.log
+          if-no-files-found: warn
+
+  runtime:
+    needs: build
+    uses: ./.github/workflows/android-16kb-runtime.yml
+    with:
+      artifact-name: official-jni-runtime-input
+      expected-sha256: ${{ needs.build.outputs.apk-sha256 }}
+      component: com.example.hellojnicallback/.MainActivity
+      library: libhello-jnicallback.so
+      probe-log-tag: JniHandler
+      probe-log-message: 'Native Msg: TickerThread status: start ticking ...'
+      report-name: official-jni-16kb-runtime

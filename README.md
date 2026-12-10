@@ -45,6 +45,12 @@ inputs verify pass, alignment failure, invalid input, and not-applicable
 outcomes, with single, multiple and unknown candidate AAR matches in the
 Actions summary and JSON reports.
 
+## 16 KB runtime evidence
+
+For installation, launch and one selected JNI event on a 16 KB emulator, use the
+[runtime evidence protocol and reusable CI](docs/android-16kb-runtime.md).
+The result is separate from static checks and physical-device acceptance.
+
 ## BLE counter example
 
 The Kotlin app scans for a Windows BLE counter, reads its value, subscribes to updates, and retries after a disconnect. Follow the [BLE guide](docs/ble-recovery.md) and see the [hardware test record](docs/ble-evidence.md). The Pixel 4 XL restored its subscription and received a fresh notification in 11.643 seconds. Kalama's initial connection failed with GATT status 133.
