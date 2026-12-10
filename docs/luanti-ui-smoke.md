@@ -10,9 +10,8 @@ The generic `runtime.py` protocol and its existing tests are unchanged.
 
 The current hosted experiment first records a **minimum guest boot age of
 120 seconds**, with a total preparation deadline of 180 runner seconds. This
-is the single changed startup condition; it does not mean the system is stable.
-RAM stays 2560 MiB and the GPU, concurrent readers and JNI/probe limits stay
-unchanged. The preparation stage records state, QEMU/page size, before/after
+does not mean the system is stable. RAM stays 2560 MiB and the GPU and JNI/probe
+limits stay unchanged. The preparation stage records state, QEMU/page size, before/after
 device UTC, every uptime sample, runner UTC start/end and actual elapsed wait.
 Any failed command or unmet deadline stops before app installation/launch.
 Its separate report, raw stdout/stderr and SHA manifest are retained under
@@ -73,7 +72,7 @@ every frame and no retry or fallback tap.
 
 The collect-return time origin is unchanged. `s15.png` and `s30.png` retain their
 scheduled offsets and actual command/capture times, even if the hierarchy dump
-delays a capture. The observation window is not restarted. Continuous logs,
+delays a capture. The observation window is not restarted. Segmented logs,
 all app PID history, strict JNI requirements and pending visual boundaries are
 unchanged. Settings/Back coordinates still await an unobstructed real image.
 
@@ -98,10 +97,17 @@ command serialization and verifier. It also retains:
   `/proc/meminfo`, system memory, process list, activity process/activity and
   window state. Preclear logs are diagnostic context, excluded from scenario
   failure classification.
-- Continuous full logcat started immediately before the launch command and
-  stopped only after observation and final diagnostics. All known same-package
-  PID starts/deaths, LMK records, app crash lines and sampled PIDs remain visible.
-  An earlier app termination is not hidden by selecting a later PID.
+- The original collector's cleared-buffer logcat snapshots cover launch/JNI.
+  Only after its real saved report verifies as `pass` does a post-JNI stream
+  start. After observation/final diagnostics, that client is stopped and waited
+  for before one real final dump. At most one collector-started logcat client
+  runs at a time; guest-owned log readers are unchanged. These are segments,
+  not a claim of seamless continuous launch coverage. Each segment references
+  actual commands, raw paths/hashes, UTC starts and durations; the stream also
+  records stop UTC. Any retained early app termination or replacement still
+  fails. Missing required logs or a selected-PID start event remains `unable`.
+  A non-pass original collector result never starts the post-JNI stream or
+  becomes a passed JNI result.
 - PNG screenshots at scheduled runner-monotonic offsets 5, 15 and 30 seconds
   **after `runtime.collect` returns**. They are not exactly those offsets after
   the device's JNI log event. Commands retain actual UTC starts/durations and
@@ -140,7 +146,9 @@ remain visible during review rather than being guessed from an action default.
 
 CI green means successful evidence collection only. The report always keeps
 `visual_status=pending` and `ui_smoke_passed=false`. A PID may die and restart
-between samples: retained continuous logcat is also inspected, not just `pidof`.
+between samples: retained core snapshots, post-JNI stream and final dump are
+also inspected, not just `pidof`. Buffer snapshots can miss events; coverage
+is not claimed to be gapless.
 No finite probe establishes long-term stability; missing log events are not
 proof that an unobserved event never occurred.
 
@@ -201,3 +209,12 @@ normal screenshots. If app reclamation or ADB loss persists, that does not
 support this hypothesis and requires a different diagnosis. Any app PID death
 or replacement from this new launch still fails; the original JNI evidence and
 30-second observation remain required. This is not an acceptance of old runs.
+
+Run `48487917849/1` still observed ADB offline after the 120-second condition,
+with incomplete JNI logging, no selected PID and no screenshot or input. This
+shows that boot age alone is not sufficient to avoid the interruption. The
+next experiment changes only collector log-reader scheduling as described
+above, while retaining the preparation condition. Observer interference is a
+hypothesis, not an established cause. Another interruption does not justify
+repeating the same candidate until a green result appears. Earlier failures
+and the successful JNI-only control remain separate evidence.

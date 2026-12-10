@@ -252,22 +252,10 @@ def collect(args):
         return shot
 
     def execute_jni(name, argv, timeout):
-        nonlocal stream, stream_entry, stream_started
         if name == "clear_logcat":
             record("preclear_logcat", "logcat", "-d", "-b", "all", "-v", "threadtime")
         if name == "launch":
             diagnostics("prelaunch")
-            stream_entry = {"name": "logcat_stream", "argv": [*prefix, "logcat", "-b", "all", "-v", "threadtime"],
-                            "started_at": datetime.now(timezone.utc).isoformat(), "timed_out": False,
-                            "exit_code": None, "stdout": "", "stderr": "",
-                            "elapsed_since_collect_return_seconds": None}
-            stream_started = time.monotonic()
-            for suffix in ("stdout", "stderr"):
-                stream_files.append((root / f"logcat-stream.{suffix}.txt").open("wb"))
-            try:
-                stream = subprocess.Popen(stream_entry["argv"], stdout=stream_files[0], stderr=stream_files[1])
-            except OSError as error:
-                stream_entry["error"] = str(error)
             report["launch_runner_utc"] = datetime.now(timezone.utc).isoformat()
         return runtime.run_command(name, argv, timeout)
 
@@ -295,6 +283,18 @@ def collect(args):
     expected_pid_samples = len(capture_offsets) + 1
     report["failure_diagnostic_only"] = failure_diagnostic
     try:
+        if jni["status"] == "pass" and verified["status"] == "pass":
+            stream_started = time.monotonic()
+            stream_entry = {"name": "logcat_stream", "argv": [*prefix, "logcat", "-b", "all", "-v", "threadtime"],
+                            "started_at": datetime.now(timezone.utc).isoformat(), "timed_out": False,
+                            "exit_code": None, "stdout": "", "stderr": "",
+                            "elapsed_since_collect_return_seconds": round(stream_started - collected_at, 3)}
+            for suffix in ("stdout", "stderr"):
+                stream_files.append((root / f"logcat-stream.{suffix}.txt").open("wb"))
+            try:
+                stream = subprocess.Popen(stream_entry["argv"], stdout=stream_files[0], stderr=stream_files[1])
+            except OSError as error:
+                stream_entry["error"] = str(error)
         if capture_offsets:
             for offset in capture_offsets:
                 time.sleep(max(0, collected_at + offset - time.monotonic()))
@@ -353,17 +353,35 @@ def collect(args):
             stream_entry["stopped_runner_utc"] = datetime.now(timezone.utc).isoformat()
             stream_entry["duration_seconds"] = round(time.monotonic() - stream_started, 3)
             report["commands"].append(stream_entry)
+            record("final_logcat", "logcat", "-d", "-b", "all", "-v", "threadtime")
     logs = "\n".join(entry["stdout"] for entry in jni["commands"] if entry["name"] == "logcat")
     if stream_entry:
         logs += "\n" + stream_entry["stdout"]
+    logs += "\n" + "\n".join(entry["stdout"] for entry in report["commands"] if entry["name"] == "final_logcat")
     history = process_history(logs, report["selected_pid"], observed_pids)
     report["process_history"] = history
+    report["log_coverage"] = {
+        "client_limit_scope": "At most one collector-started logcat client; guest internal log readers unchanged.",
+        "gapless_launch_coverage_claimed": False,
+        "selected_pid_start_observed": report["selected_pid"] in process_history(logs, None, [])["app_pids"],
+        "segments": [
+            {"kind": "core_cleared_buffer_snapshots", "report_file": "jni/report.json",
+             "command_indices": [i for i, entry in enumerate(jni["commands"]) if entry["name"] == "logcat"]},
+            {"kind": "post_verified_jni_stream", "report_file": "observation/report.json",
+             "command_indices": [i for i, entry in enumerate(report["commands"]) if entry is stream_entry]},
+            {"kind": "snapshot_after_stream_client_stop", "report_file": "observation/report.json",
+             "command_indices": [i for i, entry in enumerate(report["commands"]) if entry["name"] == "final_logcat"]},
+        ],
+        "command_reference": "Referenced commands retain actual argv, exits, timeouts, UTC starts, durations and raw paths/hashes; the stream also retains stop UTC.",
+    }
     report["observed_pid_samples"] = observed_pids
     report["window_end_runner_elapsed_seconds"] = round(time.monotonic() - collected_at, 3)
     incomplete = [entry["name"] for entry in report["commands"] if entry is not stream_entry
                   and (entry["exit_code"] != 0 or entry["timed_out"])]
     if not stream_entry or not stream_entry.get("stopped_by_collector") or stream_entry["timed_out"]:
         incomplete.append("continuous_logcat")
+    if not report["log_coverage"]["selected_pid_start_observed"]:
+        incomplete.append("selected_pid_start_event")
     if len(observed_pids) != expected_pid_samples:
         incomplete.append("pid_samples")
     if "error" in report["system_fullscreen_prompt"].get("after_screenshot", {}):
@@ -375,7 +393,7 @@ def collect(args):
     elif (jni["status"] != "pass" or verified["status"] != "pass" or incomplete
           or jni["scope"].get("native_sha256") != NATIVE_SHA256
           or len(report["snapshots"]) != len(OFFSETS) or any("error" in shot for shot in report["snapshots"])):
-        report.update(status="unable", reason="Required JNI, diagnostics, continuous logs or screenshot evidence is incomplete.")
+        report.update(status="unable", reason="Required JNI, startup/segmented log, diagnostics or screenshot evidence is incomplete.")
     else:
         report.update(status="pending_visual", reason="Probe evidence captured; actual screenshots require review before choosing the Settings/Back action.")
     runtime.save_report(report, root / "observation")

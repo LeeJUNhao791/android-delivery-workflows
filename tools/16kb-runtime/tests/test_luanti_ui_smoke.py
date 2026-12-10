@@ -363,6 +363,112 @@ class LuantiSmokeTests(unittest.TestCase):
                 self.assertFalse(report["system_fullscreen_prompt"]["input_sent"])
                 self.assertNotIn("fullscreen_confirm_tap", [entry["name"] for entry in report["commands"]])
 
+    def segmented_fixture(self, root, status="pass", early_death=False, startup=True):
+        events = []
+        state = {"core_done": False, "verified": False, "running": False}
+        prefix = "12-10 10:00:00.001   500   501 I ActivityManager: "
+        core_log = prefix + "Start proc 7418:net.minetest.minetest/u0a207 for next-top-activity\n" if startup else ""
+        if early_death:
+            core_log += "12-10 10:00:00.002   147   147 I lowmemorykiller: Kill 'net.minetest.minetest' (7000), uid 10207\n"
+        stream_log = "12-10 10:00:01.001  7418  7419 I fixture: post-JNI stream\n"
+        final_log = "12-10 10:00:31.001  7418  7419 I fixture: final snapshot\n"
+        args = SimpleNamespace(output=root / "probe", apk=root / "synthetic.apk", adb="must-not-execute", serial="emulator-5554")
+        args.apk.write_bytes(b"synthetic input")
+
+        def transport(name, argv, timeout):
+            events.append((name, state["running"]))
+            if name == "fullscreen_pull":
+                Path(argv[-1]).write_text("<hierarchy/>", encoding="utf-8")
+            elif name.endswith("_pull"):
+                Path(argv[-1]).write_bytes(b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + struct.pack(">II", 640, 320))
+            stdout = core_log if name == "logcat" else final_log if name == "final_logcat" else "7418\n" if name.endswith("_pid") else ""
+            return {"name": name, "argv": list(argv), "exit_code": 0, "timed_out": False,
+                    "stdout": stdout, "stderr": "", "started_at": "synthetic-test", "duration_seconds": 0}
+
+        def core(core_args, execute):
+            launch = execute("launch", [args.adb, "-s", args.serial, "shell", "am", "start"], 1)
+            logs = execute("logcat", [args.adb, "-s", args.serial, "logcat", "-d", "-b", "all"], 1)
+            state["core_done"] = True
+            events.append(("core_done", state["running"]))
+            return {"status": status, "environment": {"type": "emulator", "page_size": 16384},
+                    "artifact": {"installed_sha256": smoke.APK_SHA256},
+                    "scope": {"pid": "7418" if status == "pass" else None, "native_sha256": smoke.NATIVE_SHA256},
+                    "commands": [launch, logs]}
+
+        def verify(*args):
+            state["verified"] = True
+            events.append(("verified", state["running"]))
+            return {"status": status}
+
+        class Process:
+            returncode = None
+
+            def poll(self):
+                return self.returncode
+
+            def terminate(self):
+                events.append(("stream_stop", state["running"]))
+                self.returncode = -15
+                state["running"] = False
+
+            def wait(self, timeout):
+                events.append(("stream_wait", state["running"]))
+                return self.returncode
+
+        def start(argv, stdout, stderr):
+            events.append(("stream_start", state["core_done"], state["verified"]))
+            state["running"] = True
+            stdout.write(stream_log.encode())
+            stdout.flush()
+            return Process()
+
+        with patch.object(smoke.runtime, "collect", side_effect=core), \
+                patch.object(smoke.runtime, "verify_report", side_effect=verify), \
+                patch.object(smoke.runtime, "run_command", side_effect=transport), \
+                patch.object(smoke.subprocess, "Popen", side_effect=start), patch.object(smoke.time, "sleep"):
+            report = smoke.collect(args)
+        return report, events
+
+    def test_post_jni_stream_starts_after_core_and_verify_then_stops_before_final_dump(self):
+        with TemporaryDirectory() as directory:
+            report, events = self.segmented_fixture(Path(directory))
+        self.assertEqual([event for event in events if event[0] == "stream_start"], [("stream_start", True, True)])
+        self.assertEqual([event[1] for event in events if event[0] == "logcat"], [False])
+        names = [event[0] for event in events]
+        self.assertIn("final_logcat", names)
+        self.assertLess(names.index("stream_wait"), names.index("final_logcat"))
+        self.assertEqual([event[1] for event in events if event[0] == "final_logcat"], [False])
+        self.assertEqual(report["status"], "pending_visual")
+
+    def test_core_nonpass_never_starts_the_post_jni_stream_or_upgrades_result(self):
+        for status in ("unable", "fail"):
+            with self.subTest(status=status), TemporaryDirectory() as directory:
+                report, events = self.segmented_fixture(Path(directory), status=status)
+                self.assertNotIn("stream_start", [event[0] for event in events])
+                self.assertEqual(report["jni_status"], status)
+                self.assertEqual(report["status"], status)
+
+    def test_segmented_history_preserves_early_app_death_and_references_raw_commands(self):
+        with TemporaryDirectory() as directory:
+            report, _ = self.segmented_fixture(Path(directory), early_death=True)
+            root = Path(directory) / "probe"
+            coverage = report.get("log_coverage", {})
+            self.assertIn("segments", coverage)
+            for segment in coverage["segments"]:
+                saved = __import__("json").loads((root / segment["report_file"]).read_text(encoding="utf-8"))
+                for index in segment["command_indices"]:
+                    entry = saved["commands"][index]
+                    self.assertEqual(smoke.runtime.sha256(root / Path(segment["report_file"]).parent / entry["stdout_file"]), entry["stdout_sha256"])
+        self.assertEqual(report["status"], "fail")
+        self.assertTrue(report["process_history"]["termination_observed"])
+        self.assertFalse(coverage["gapless_launch_coverage_claimed"])
+
+    def test_missing_observed_start_event_keeps_segmented_probe_unable(self):
+        with TemporaryDirectory() as directory:
+            report, _ = self.segmented_fixture(Path(directory), startup=False)
+        self.assertEqual(report["status"], "unable")
+        self.assertIn("selected_pid_start_event", report["incomplete_commands"])
+
 
 if __name__ == "__main__":
     unittest.main()
