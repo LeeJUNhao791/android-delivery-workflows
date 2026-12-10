@@ -136,7 +136,7 @@ def collect(args, execute=run_command):
             if member not in archive.namelist() or abi not in ("x86_64", "arm64-v8a"):
                 raise Stopped("unable", "Selected native library is unavailable for the emulator ABI.")
             report["scope"].update(native_entry=member, native_sha256=hashlib.sha256(archive.read(member)).hexdigest())
-        installed = step("install", "install", "-r", str(apk))
+        installed = step("install", "install", "-r", "-t", str(apk))
         if install_status(installed) != "pass":
             raise Stopped(install_status(installed), "APK installation failed or could not be confirmed; inspect the raw command.")
         package = args.component.split("/", 1)[0]
@@ -261,7 +261,7 @@ def verify_report(path, apk):
             expected = {
                 "state": ["get-state"], "qemu": ["shell", "getprop", "ro.kernel.qemu"],
                 "page_size": ["shell", "getconf", "PAGE_SIZE"], "avd_name": ["emu", "avd", "name"],
-                "install": ["install", "-r", report["artifact"]["path"]],
+                "install": ["install", "-r", "-t", report["artifact"]["path"]],
                 "installed_path": ["shell", "pm", "path", package],
                 "installed_hash": ["shell", "sha256sum", remote_path],
                 "installed_abi": ["shell", "dumpsys", "package", package],

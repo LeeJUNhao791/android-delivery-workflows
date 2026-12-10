@@ -81,6 +81,19 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(report["status"], "unable")
         self.assertNotIn("install", [name for name, _ in self.calls])
 
+    def test_test_only_apk_is_explicitly_accepted_on_observed_emulator(self):
+        execute = self.transport()
+        def test_only(name, argv, timeout):
+            entry = execute(name, argv, timeout)
+            if name == "install" and "-t" not in argv[3:]:
+                entry.update(exit_code=1, stdout="Performing Streamed Install\n",
+                             stderr="Failure [INSTALL_FAILED_TEST_ONLY: Failed to install test-only apk. Did you forget to add -t?]\n")
+            return entry
+        report = runtime.collect(self.args, test_only)
+        self.assertEqual(report["status"], "pass", report["reason"])
+        installed = next(entry for entry in report["commands"] if entry["name"] == "install")
+        self.assertEqual(installed["argv"], ["adb", "-s", "emulator-5554", "install", "-r", "-t", str(self.apk)])
+
     def test_hash_mismatch_is_unable_before_any_adb(self):
         self.args.expected_sha256 = "0" * 64
         report = self.collect()
@@ -127,6 +140,13 @@ class RuntimeTests(unittest.TestCase):
 
     def test_install_failure_is_fail(self):
         self.assertEqual(self.collect(install=(1, "Failure [INSTALL_FAILED_INVALID_APK]\n"))["status"], "fail")
+
+    def test_test_only_install_failure_is_retained_without_launch(self):
+        error = "Failure [INSTALL_FAILED_TEST_ONLY: Failed to install test-only apk. Did you forget to add -t?]\n"
+        report = self.collect(install=(1, "Performing Streamed Install\n", error))
+        self.assertEqual(report["status"], "fail")
+        self.assertEqual(report["commands"][-1]["stderr"], error)
+        self.assertNotIn("launch", [name for name, _ in self.calls])
 
     def test_unsupported_install_is_unable(self):
         self.assertEqual(self.collect(install=(1, "Failure [INSTALL_FAILED_NO_MATCHING_ABIS]\n"))["status"], "unable")
@@ -270,6 +290,26 @@ class RuntimeTests(unittest.TestCase):
         destination = self.root / "wrong-command"
         runtime.save_report(report, destination)
         self.assertEqual(runtime.verify_report(destination / "report.json", self.apk)["status"], "unable")
+
+    def test_saved_pass_accepts_explicit_test_only_install(self):
+        report = self.collect()
+        installed = next(entry for entry in report["commands"] if entry["name"] == "install")
+        installed["argv"] = ["adb", "-s", "emulator-5554", "install", "-r", "-t", str(self.apk)]
+        destination = self.root / "test-only-install"
+        runtime.save_report(report, destination)
+        self.assertEqual(runtime.verify_report(destination / "report.json", self.apk)["status"], "pass")
+
+    def test_saved_pass_requires_exact_test_only_install_command(self):
+        for tail in (["install", "-r", str(self.apk)],
+                     ["install", "-r", "-t", "-d", str(self.apk)],
+                     ["install", "-r", "-t", str(self.root / "other.apk")]):
+            with self.subTest(tail=tail):
+                report = self.collect()
+                installed = next(entry for entry in report["commands"] if entry["name"] == "install")
+                installed["argv"] = ["adb", "-s", "emulator-5554", *tail]
+                destination = self.root / str(len(tail)) / Path(tail[-1]).stem
+                runtime.save_report(report, destination)
+                self.assertEqual(runtime.verify_report(destination / "report.json", self.apk)["status"], "unable")
 
     def test_saved_pass_cannot_include_an_observed_crash(self):
         report = self.collect()

@@ -7,7 +7,9 @@ The [Android testing guide](https://developer.android.com/guide/practices/page-s
 describes the experimental 16 KB emulator images and the page-size check.
 
 Use a disposable emulator. The collector replaces the selected package with
-`adb install -r`, force-stops that package and clears all emulator log buffers.
+`adb install -r -t`, force-stops that package and clears all emulator log buffers.
+The `-t` flag permits test-only debug APKs for the caller-selected, hash-checked
+input only after the target is confirmed to be an emulator with 16 KB pages.
 It refuses physical-device serials, does not start/stop AVDs, and does not
 change any static scanner report. Python 3.11+ and SDK platform-tools are needed.
 An x86_64 emulator observation is separate from ARM64 physical-device acceptance.
@@ -119,7 +121,12 @@ The [reusable workflow](../.github/workflows/android-16kb-runtime.yml) accepts
 a same-run artifact containing `app.apk` and the producer's SHA-256, plus the
 component/library/log tag/message. It downloads the APK, boots API 35
 `google_apis_ps16k` x86_64, runs this collector and retains the APK, raw logs,
-image package metadata and JSON. The emulator runner is pinned to
+image/emulator package metadata and JSON. `emulator-source.properties` and
+`emulator-package.xml` describe the SDK's installed emulator package; they are
+not a binary hash or a successful CLI version query. Retain the same run's raw
+`Launch Emulator` log to compare its actual startup version with these records.
+A metadata-copy failure fails the runner step even if it subsequently boots.
+The emulator runner is pinned to
 [`v2.37.0`, commit `e89f39f1abbbd05b1113a29cf4db69e7540cae5a`](https://github.com/ReactiveCircus/android-emulator-runner/tree/e89f39f1abbbd05b1113a29cf4db69e7540cae5a).
 If setup cannot reach the collector, a separate `unable` report points to the
 CI run log; it contains no runtime success claim.

@@ -74,7 +74,8 @@ jobs:
             mkdir -p build/runtime-environment
             cp "$ANDROID_HOME/system-images/android-35/google_apis_ps16k/x86_64/source.properties" build/runtime-environment/
             cp "$ANDROID_HOME/system-images/android-35/google_apis_ps16k/x86_64/package.xml" build/runtime-environment/
-            "$ANDROID_HOME/emulator/emulator" -version > build/runtime-environment/emulator-version.txt 2>&1
+            cp "$ANDROID_HOME/emulator/source.properties" build/runtime-environment/emulator-source.properties
+            cp "$ANDROID_HOME/emulator/package.xml" build/runtime-environment/emulator-package.xml
           script: |
             python -B runtime-tool/tools/16kb-runtime/runtime.py run --serial emulator-5554 --apk candidate/app.apk --expected-sha256 "$EXPECTED_SHA256" --image-id 'system-images;android-35;google_apis_ps16k;x86_64' --component "$COMPONENT" --library "$LIBRARY" --probe-log-tag "$PROBE_TAG" --probe-log-message "$PROBE_MESSAGE" --output build/runtime
       - name: Verify saved runtime evidence
