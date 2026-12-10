@@ -1,0 +1,108 @@
+name: Luanti rendered UI probe on a 16 KB emulator
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/luanti-ui-smoke.yml'
+      - 'tools/16kb-runtime/luanti_ui_smoke.py'
+      - 'tools/16kb-runtime/tests/test_luanti_ui_smoke.py'
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - name: Test the app-specific evidence logic
+        run: python -B -m unittest discover -s tools/16kb-runtime/tests -p test_luanti_ui_smoke.py -v
+      - name: Get the unchanged official Luanti input and notices
+        run: |
+          mkdir candidate
+          cd candidate
+          url=https://github.com/luanti-org/luanti/releases/download/5.18.1/luanti-5.18.1-x86_64.apk
+          source=d4692a50d06084b2ad422a8c6b050693563225af
+          sha=79d119cae8b0505c251c03ce822ac5fb972c16ac46b61efb00de3476cb982d6b
+          curl --fail --location --retry 3 "$url" --output app.apk
+          echo "$sha  app.apk" > SHA256SUMS
+          sha256sum --check SHA256SUMS
+          for file in COPYING.LESSER LICENSE.txt; do
+            curl --fail --location --retry 3 "https://raw.githubusercontent.com/luanti-org/luanti/$source/$file" --output "$file"
+          done
+          printf '%s\n' "$url" "https://github.com/luanti-org/luanti/tree/$source" > SOURCE.txt
+      - name: Enable KVM and record runner memory
+        run: |
+          mkdir -p build/ui-probe-environment
+          free -b > build/ui-probe-environment/runner-memory-before-emulator.txt
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Collect startup diagnostics and actual screenshots without taps
+        uses: reactivecircus/android-emulator-runner@e89f39f1abbbd05b1113a29cf4db69e7540cae5a # v2.37.0
+        with:
+          api-level: 35
+          target: google_apis_ps16k
+          arch: x86_64
+          avd-name: selected-jni-16kb
+          emulator-boot-timeout: 600
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          pre-emulator-launch-script: |
+            cp "$ANDROID_HOME/system-images/android-35/google_apis_ps16k/x86_64/source.properties" build/ui-probe-environment/
+            cp "$ANDROID_HOME/system-images/android-35/google_apis_ps16k/x86_64/package.xml" build/ui-probe-environment/
+            cp "$ANDROID_HOME/emulator/source.properties" build/ui-probe-environment/emulator-source.properties
+            cp "$ANDROID_HOME/emulator/package.xml" build/ui-probe-environment/emulator-package.xml
+          script: |
+            python -B tools/16kb-runtime/luanti_ui_smoke.py probe --serial emulator-5554 --apk candidate/app.apk --output build/ui-probe
+      - name: Verify retained hashes and selected JNI evidence
+        if: always()
+        run: |
+          if test -f build/ui-probe/observation/report.json; then
+            python -B tools/16kb-runtime/luanti_ui_smoke.py verify --output build/ui-probe --apk candidate/app.apk
+          fi
+      - name: Record emulator configuration and summarize collection state
+        if: always()
+        run: |
+          mkdir -p build/ui-probe-environment
+          free -b > build/ui-probe-environment/runner-memory-after-emulator.txt
+          avd_config_root="${ANDROID_AVD_HOME:-$HOME/.android/avd}"
+          for file in config.ini hardware-qemu.ini; do
+            path="$avd_config_root/selected-jni-16kb.avd/$file"
+            if test -f "$path"; then
+              cp "$path" "build/ui-probe-environment/$file"
+            else
+              printf '%s unavailable\n' "$path" >> build/ui-probe-environment/configuration-unavailable.txt
+            fi
+          done
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          path = Path('build/ui-probe/observation/report.json')
+          if path.exists():
+              report = json.loads(path.read_text(encoding='utf-8'))
+          else:
+              report = {'schema': 'luanti-ui-probe/v1', 'status': 'unable', 'visual_status': 'pending',
+                        'reason': 'Setup or collection did not produce the probe report; inspect this job log.'}
+              Path('build/ui-probe-environment/setup-unable.json').write_text(json.dumps(report, indent=2) + '\n')
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as stream:
+              stream.write(f"Luanti screenshot probe: **{report['status']}**\n\n{report['reason']}\n\n")
+              stream.write('CI completion records collection only. No input action or visual UI acceptance is claimed.\n')
+              stream.write('Scope: unchanged x86_64 APK on the 16 KB emulator; no ARM, gameplay or all-library claim.\n')
+          PY
+      - name: Retain the frozen input, screenshots, raw diagnostics and image records
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: luanti-5.18.1-ui-probe
+          path: |
+            candidate/
+            build/ui-probe/
+            build/ui-probe-environment/
+          if-no-files-found: error

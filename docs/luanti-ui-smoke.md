@@ -1,0 +1,109 @@
+# Luanti rendered UI probe
+
+This first stage captures actual screenshots before choosing a fixed Settings
+open / Back action. The dedicated `luanti-ui-smoke.yml` workflow uses the same
+API 35 `google_apis_ps16k` x86_64 image, SwiftShader options and default memory
+settings as the existing Luanti selected-JNI workflow. It injects no input.
+The generic `runtime.py` protocol and its existing tests are unchanged.
+
+The input is the official [Luanti 5.18.1 x86_64 APK](https://github.com/luanti-org/luanti/releases/download/5.18.1/luanti-5.18.1-x86_64.apk),
+SHA-256 `79d119cae8b0505c251c03ce822ac5fb972c16ac46b61efb00de3476cb982d6b`.
+The selected packaged `lib/x86_64/libluanti.so` SHA-256 is
+`ad7c257adc70fc46edd458842ed8df9de0c837de61bd094ab24507fb2da725d0`.
+The associated source is [commit d4692a5](https://github.com/luanti-org/luanti/tree/d4692a50d06084b2ad422a8c6b050693563225af).
+The official APK does not identify its source revision and was not reproduced
+locally. Preserve upstream LGPL-2.1-or-later engine text and separate asset/component
+notices; the workflow retains `COPYING.LESSER`, `LICENSE.txt` and source URLs.
+
+`MainActivity` extracts assets before launching `GameActivity`. The SDL
+`nativeRunMain()` log occurs before its internal `dlopen` / `SDL_Main` call.
+That event cannot establish a rendered first screen. In the pinned source,
+[the main menu](https://github.com/luanti-org/luanti/blob/d4692a50d06084b2ad422a8c6b050693563225af/builtin/mainmenu/init.lua)
+provides `open_settings`; the
+[settings dialog](https://github.com/luanti-org/luanti/blob/d4692a50d06084b2ad422a8c6b050693563225af/builtin/common/settings/dlg_settings.lua)
+provides a local Back button. Actual screenshots must confirm their positions
+and visible results before that action is added. This does not launch a world,
+download a game, log into an account or invoke an explicit network action. It
+does not establish that background startup networking is disabled.
+
+## Fixed probe and retained evidence
+
+On an already running disposable emulator, the hosted workflow executes:
+
+```sh
+python -B tools/16kb-runtime/luanti_ui_smoke.py probe \
+  --serial emulator-5554 --apk candidate/app.apk --output build/ui-probe
+python -B tools/16kb-runtime/luanti_ui_smoke.py verify \
+  --apk candidate/app.apk --output build/ui-probe
+```
+
+The output directory must be new. The helper reuses the existing collector's
+APK install/hash, observed page size and ABI, component, native event, raw
+command serialization and verifier. It also retains:
+
+- Preclear full logcat; immediately prelaunch UTC/uptime, boot completion,
+  `/proc/meminfo`, system memory, process list, activity process/activity and
+  window state. Preclear logs are diagnostic context, excluded from scenario
+  failure classification.
+- Continuous full logcat started immediately before the launch command and
+  stopped only after observation and final diagnostics. All known same-package
+  PID starts/deaths, LMK records, app crash lines and sampled PIDs remain visible.
+  An earlier app termination is not hidden by selecting a later PID.
+- PNG screenshots at scheduled runner-monotonic offsets 5, 15 and 30 seconds
+  **after `runtime.collect` returns**. They are not exactly those offsets after
+  the device's JNI log event. Commands retain actual UTC starts/durations and
+  runner-monotonic offsets; snapshot completion offsets are recorded too.
+  Device UTC and uptime are separate observations, not runner-clock arithmetic.
+- Per-snapshot PID, foreground activity and app memory; final system diagnostics;
+  stdout/stderr, command arguments, exit codes, timeouts and file hashes. PNG
+  dimensions/header are checked; rendered contents require visual inspection.
+- Original JNI report under `jni/`, app-specific report under `observation/`,
+  screenshots under `screenshots/`, and a SHA-256 manifest covering every saved
+  file. `verify` checks integrity and JNI consistency; it does not authenticate
+  the producer or perform a visual review.
+
+The artifact also retains SDK image/emulator package metadata, runner memory
+and available AVD `config.ini` / `hardware-qemu.ini`. Missing configuration must
+remain visible during review rather than being guessed from an action default.
+
+## Meaning of status
+
+| Probe status / exit | Meaning |
+| --- | --- |
+| `pending_visual` / 0 | JNI evidence and required probe files collected, no sampled PID replacement or retained app termination/crash observed. Screenshots have not been accepted. |
+| `fail` / 1 | Actual app failure, any retained same-package process termination/crash, multiple app PIDs, or confirmed selected-PID replacement/disappearance. Images and diagnostics are still saved. |
+| `unable` / 2 | Setup, required diagnostics/log stream, input identity, JNI or screenshot evidence incomplete. |
+
+CI green means successful evidence collection only. The report always keeps
+`visual_status=pending` and `ui_smoke_passed=false`. A PID may die and restart
+between samples: retained continuous logcat is also inspected, not just `pidof`.
+No finite probe establishes long-term stability; missing log events are not
+proof that an unobserved event never occurred.
+
+The next stage requires Root and independent acceptance to inspect real images,
+freeze the displayed Settings and Back positions, and retain before/action/after
+screenshots for the repeatable fixed script. Input-command success or a native
+surface in UIautomator alone cannot prove the app handled that operation. A
+30-second post-return observation must retain the original selected PID and all
+same-package history from launch. No ARM hardware, all-library or gameplay
+acceptance follows from this x86_64 menu scenario.
+
+## Earlier PID reclamation
+
+Historical run `48463984051/1` selected PID 2352. Its retained device-clock log
+also shows PID 2278 starting at `03:25:15.330` for `next-top-activity`, killed by
+LMK at `.510` with `oom_score_adj=905`, then reported `cch+5 CEM` / state 19 and
+SIGKILL. That PID has no retained `MainActivity`, extraction or SDL startup log.
+PID 2352 starts as `top-activity` at `.982`; its extraction completes at
+`03:25:19.268`, native launch starts at `.889`, the SDL marker occurs at
+`03:25:20.151`, and graphics driver startup follows. The final retained log ends
+near `03:25:20.306`; there is no screenshot proving the menu.
+
+The same raw window contains 21 LMK kills across app/system packages and
+overlapping first-boot broadcast work. Immediate cause: system LMK while the
+first app process was still classified as cached. There is no retained native
+crash evidence for PID 2278. The old run lacks live meminfo and AVD memory
+configuration, so it cannot isolate a particular RAM setting or establish that
+memory-pressure behavior has been fixed. Device and runner timestamps differ
+and must not be treated as a common clock. This probe retains the missing
+diagnostics without silently changing RAM or relabeling the old run stable.

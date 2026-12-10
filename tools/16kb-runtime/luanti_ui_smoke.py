@@ -1,0 +1,266 @@
+"""Fixed Luanti screenshot probe; collection success is never visual acceptance."""
+
+import argparse
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import re
+import struct
+import subprocess
+import sys
+import time
+from types import SimpleNamespace
+
+import runtime
+
+SCHEMA = "luanti-ui-probe/v1"
+APK_SHA256 = "79d119cae8b0505c251c03ce822ac5fb972c16ac46b61efb00de3476cb982d6b"
+NATIVE_SHA256 = "ad7c257adc70fc46edd458842ed8df9de0c837de61bd094ab24507fb2da725d0"
+PACKAGE = "net.minetest.minetest"
+OFFSETS = (5, 15, 30)
+
+
+def process_history(log, selected_pid, observed_pids):
+    lines = list(dict.fromkeys(line for line in log.splitlines() if PACKAGE in line and any(
+        marker in line for marker in ("Start proc ", "am_proc_start:", "am_proc_died:",
+                                     "am_kill:", "has died:", "lowmemorykiller: Kill ", "Killing "))))
+    pids = {selected_pid} if selected_pid else set()
+    for line in lines:
+        match = re.search(r"Start proc (\d+):" + re.escape(PACKAGE) + r"/", line)
+        if not match:
+            match = re.search(r"am_proc_start: \[\d+,(\d+),\d+," + re.escape(PACKAGE) + r",", line)
+        if match:
+            pids.add(match[1])
+    crashes = [line for line in log.splitlines() if (match := runtime.LOG_LINE.match(line))
+               and match[1] in pids and ((match[2].strip() == "AndroidRuntime" and "FATAL EXCEPTION" in match[3])
+                                      or (match[2].strip() == "libc" and "Fatal signal" in match[3]))]
+    return {"app_pids": sorted(pids, key=int), "lines": lines, "crash_lines": list(dict.fromkeys(crashes)),
+            "multiple_app_pids_observed": len(pids) > 1,
+            "termination_observed": any(any(marker in line for marker in
+                ("am_proc_died:", "am_kill:", "has died:", "lowmemorykiller: Kill ", "Killing ")) for line in lines),
+            "crash_observed": bool(crashes),
+            "selected_pid_changed": any(pid != selected_pid for pid in observed_pids)}
+
+
+def png_size(data):
+    if len(data) < 24 or data[:16] != b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR":
+        raise ValueError("Screenshot lacks a PNG IHDR header.")
+    size = list(struct.unpack(">II", data[16:24]))
+    if not all(size):
+        raise ValueError("Screenshot dimensions are zero.")
+    return size
+
+
+def pid_sample(entry):
+    output = entry["stdout"].strip()
+    if entry["timed_out"] or entry["stderr"].strip():
+        return None
+    if entry["exit_code"] == 0 and re.fullmatch(r"\d+(?:\s+\d+)*", output):
+        return output
+    if entry["exit_code"] == 1 and not output:
+        return ""
+    return None
+
+
+def write_manifest(root):
+    files = sorted(path for path in root.rglob("*") if path.is_file() and path.name != "SHA256SUMS")
+    (root / "SHA256SUMS").write_text("".join(
+        f"{runtime.sha256(path)}  {path.relative_to(root).as_posix()}\n" for path in files), encoding="utf-8")
+
+
+def verify_manifest(root):
+    names = set()
+    for line in (root / "SHA256SUMS").read_text(encoding="utf-8").splitlines():
+        digest, name = line.split("  ", 1)
+        path = Path(name)
+        if (path.anchor or ".." in path.parts or name in names
+                or not re.fullmatch(r"[A-Za-z0-9_./-]+", name) or not re.fullmatch(r"[a-f0-9]{64}", digest)):
+            raise ValueError("Invalid evidence manifest entry.")
+        names.add(name)
+        if runtime.sha256(root / path) != digest:
+            raise ValueError(f"Evidence hash differs: {name}")
+    actual = {path.relative_to(root).as_posix() for path in root.rglob("*")
+              if path.is_file() and path.name != "SHA256SUMS"}
+    if names != actual:
+        raise ValueError("Evidence manifest file set differs.")
+
+
+def collect(args):
+    root = args.output.resolve()
+    root.mkdir(parents=True, exist_ok=False)
+    (root / "screenshots").mkdir()
+    report = {"schema": SCHEMA, "status": "unable", "visual_status": "pending", "scenario": "probe_no_input",
+              "reason": "Probe has not completed.", "selected_pid": None, "snapshots": [], "commands": [],
+              "clock_basis": "Offsets use runner monotonic time since runtime.collect returned, not device JNI event time.",
+              "boundaries": {"ui_smoke_passed": False, "physical_device_verified": False,
+                             "all_native_libraries_loaded": False, "gameplay_verified": False}}
+    prefix = [args.adb, "-s", args.serial]
+    collected_at = None
+    stream = None
+    stream_files = []
+    stream_entry = None
+    stream_started = None
+
+    def record(name, *tail):
+        started = time.monotonic()
+        entry = runtime.run_command(name, [*prefix, *tail], 30)
+        entry["elapsed_since_collect_return_seconds"] = None if collected_at is None else round(started - collected_at, 3)
+        report["commands"].append(entry)
+        return entry
+
+    def diagnostics(label):
+        for suffix, command in (
+            ("device_utc", ("shell", "date", "-u", "+%Y-%m-%dT%H:%M:%S%z")),
+            ("uptime", ("shell", "cat", "/proc/uptime")),
+            ("boot_completed", ("shell", "getprop", "sys.boot_completed")),
+            ("meminfo", ("shell", "cat", "/proc/meminfo")),
+            ("system_memory", ("shell", "dumpsys", "meminfo")),
+            ("processes", ("shell", "ps", "-A")),
+            ("activity_processes", ("shell", "dumpsys", "activity", "processes")),
+            ("activities", ("shell", "dumpsys", "activity", "activities")),
+            ("windows", ("shell", "dumpsys", "window", "windows")),
+        ):
+            record(f"{label}_{suffix}", *command)
+
+    def execute_jni(name, argv, timeout):
+        nonlocal stream, stream_entry, stream_started
+        if name == "clear_logcat":
+            record("preclear_logcat", "logcat", "-d", "-b", "all", "-v", "threadtime")
+        if name == "launch":
+            diagnostics("prelaunch")
+            stream_entry = {"name": "logcat_stream", "argv": [*prefix, "logcat", "-b", "all", "-v", "threadtime"],
+                            "started_at": datetime.now(timezone.utc).isoformat(), "timed_out": False,
+                            "exit_code": None, "stdout": "", "stderr": "",
+                            "elapsed_since_collect_return_seconds": None}
+            stream_started = time.monotonic()
+            for suffix in ("stdout", "stderr"):
+                stream_files.append((root / f"logcat-stream.{suffix}.txt").open("wb"))
+            try:
+                stream = subprocess.Popen(stream_entry["argv"], stdout=stream_files[0], stderr=stream_files[1])
+            except OSError as error:
+                stream_entry["error"] = str(error)
+            report["launch_runner_utc"] = datetime.now(timezone.utc).isoformat()
+        return runtime.run_command(name, argv, timeout)
+
+    jni_args = SimpleNamespace(apk=args.apk, expected_sha256=APK_SHA256, serial=args.serial, adb=args.adb,
+        image_id="system-images;android-35;google_apis_ps16k;x86_64", component=PACKAGE + "/.MainActivity",
+        library="libluanti.so", probe_log_tag="SDL", probe_log_message="nativeRunMain()",
+        probe_timeout=15, command_timeout=120)
+    jni = runtime.collect(jni_args, execute_jni)
+    collected_at = time.monotonic()
+    report["collect_return_runner_utc"] = datetime.now(timezone.utc).isoformat()
+    runtime.save_report(jni, root / "jni")
+    verified = runtime.verify_report(root / "jni/report.json", args.apk.resolve())
+    report["jni_status"] = jni["status"]
+    report["jni_verification_status"] = verified["status"]
+    report["selected_pid"] = jni["scope"].get("pid")
+    observed_pids = []
+    try:
+        if jni["status"] == "pass" and verified["status"] == "pass":
+            for offset in OFFSETS:
+                time.sleep(max(0, collected_at + offset - time.monotonic()))
+                label = f"s{offset:02}"
+                pid = record(f"{label}_pid", "shell", "pidof", PACKAGE)
+                if (sample := pid_sample(pid)) is not None:
+                    observed_pids.append(sample)
+                record(f"{label}_device_utc", "shell", "date", "-u", "+%Y-%m-%dT%H:%M:%S%z")
+                remote = f"/data/local/tmp/luanti-ui-probe-{label}.png"
+                record(f"{label}_screencap", "shell", "screencap", "-p", remote)
+                local = root / "screenshots" / f"{label}.png"
+                record(f"{label}_pull", "pull", remote, str(local))
+                shot = {"offset_seconds": offset, "file": f"screenshots/{label}.png",
+                        "captured_runner_elapsed_seconds": round(time.monotonic() - collected_at, 3)}
+                try:
+                    shot.update(size=png_size(local.read_bytes()), sha256=runtime.sha256(local))
+                except (OSError, ValueError) as error:
+                    shot["error"] = str(error)
+                report["snapshots"].append(shot)
+                record(f"{label}_activities", "shell", "dumpsys", "activity", "activities")
+                record(f"{label}_app_memory", "shell", "dumpsys", "meminfo", PACKAGE)
+            diagnostics("final")
+            pid = record("final_pid", "shell", "pidof", PACKAGE)
+            if (sample := pid_sample(pid)) is not None:
+                observed_pids.append(sample)
+    finally:
+        if stream_entry:
+            stream_entry["stopped_by_collector"] = bool(stream and stream.poll() is None)
+            if stream:
+                if stream.poll() is None:
+                    stream.terminate()
+                try:
+                    stream.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    stream.kill()
+                    stream.wait(timeout=10)
+                    stream_entry["timed_out"] = True
+                stream_entry["exit_code"] = stream.returncode
+            for file in stream_files:
+                file.close()
+            for suffix in ("stdout", "stderr"):
+                stream_entry[suffix] = (root / f"logcat-stream.{suffix}.txt").read_bytes().decode("utf-8", "replace")
+            stream_entry["stopped_runner_utc"] = datetime.now(timezone.utc).isoformat()
+            stream_entry["duration_seconds"] = round(time.monotonic() - stream_started, 3)
+            report["commands"].append(stream_entry)
+    logs = "\n".join(entry["stdout"] for entry in jni["commands"] if entry["name"] == "logcat")
+    if stream_entry:
+        logs += "\n" + stream_entry["stdout"]
+    history = process_history(logs, report["selected_pid"], observed_pids)
+    report["process_history"] = history
+    report["observed_pid_samples"] = observed_pids
+    report["window_end_runner_elapsed_seconds"] = round(time.monotonic() - collected_at, 3)
+    incomplete = [entry["name"] for entry in report["commands"] if entry is not stream_entry
+                  and (entry["exit_code"] != 0 or entry["timed_out"])]
+    if not stream_entry or not stream_entry.get("stopped_by_collector") or stream_entry["timed_out"]:
+        incomplete.append("continuous_logcat")
+    if len(observed_pids) != len(OFFSETS) + 1:
+        incomplete.append("pid_samples")
+    report["incomplete_commands"] = incomplete
+    if jni["status"] == "fail" or any(history[key] for key in
+            ("termination_observed", "crash_observed", "selected_pid_changed", "multiple_app_pids_observed")):
+        report.update(status="fail", reason="Application failure, termination or selected-PID replacement observed; inspect raw history.")
+    elif (jni["status"] != "pass" or verified["status"] != "pass" or incomplete
+          or jni["scope"].get("native_sha256") != NATIVE_SHA256
+          or len(report["snapshots"]) != len(OFFSETS) or any("error" in shot for shot in report["snapshots"])):
+        report.update(status="unable", reason="Required JNI, diagnostics, continuous logs or screenshot evidence is incomplete.")
+    else:
+        report.update(status="pending_visual", reason="Probe evidence captured; actual screenshots require review before choosing the Settings/Back action.")
+    runtime.save_report(report, root / "observation")
+    write_manifest(root)
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_subparsers(dest="mode", required=True)
+    probe = modes.add_parser("probe", help="capture the fixed APK; never inject an action")
+    probe.add_argument("--apk", type=Path, required=True)
+    probe.add_argument("--serial", required=True)
+    probe.add_argument("--adb", default="adb")
+    probe.add_argument("--output", type=Path, required=True)
+    verify = modes.add_parser("verify", help="check saved hashes and JNI evidence, without ADB")
+    verify.add_argument("--output", type=Path, required=True)
+    verify.add_argument("--apk", type=Path, required=True)
+    args = parser.parse_args()
+    if args.mode == "probe":
+        if args.output.exists() or not re.fullmatch(r"emulator-\d+", args.serial):
+            parser.error("Select an emulator serial and a new output directory; no device commands were run")
+        report = collect(args)
+    else:
+        try:
+            verify_manifest(args.output.resolve())
+            report = json.loads((args.output / "observation/report.json").read_text(encoding="utf-8"))
+            jni = runtime.verify_report(args.output / "jni/report.json", args.apk.resolve())
+            if (report["schema"] != SCHEMA or report["status"] not in ("pending_visual", "fail", "unable")
+                    or jni["status"] != report["jni_verification_status"] or runtime.sha256(args.apk) != APK_SHA256):
+                raise ValueError("Probe schema or JNI verification differs.")
+            if any(value is not False for value in report["boundaries"].values()) or report["visual_status"] != "pending":
+                raise ValueError("Probe cannot establish visual or expanded acceptance.")
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            print(json.dumps({"status": "unable", "reason": str(error)}))
+            return 2
+    print(json.dumps({key: report[key] for key in ("schema", "status", "reason", "visual_status")}, indent=2))
+    return {"pending_visual": 0, "fail": 1, "unable": 2}[report["status"]]
+
+
+if __name__ == "__main__":
+    sys.exit(main())
