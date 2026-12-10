@@ -6,6 +6,17 @@ API 35 `google_apis_ps16k` x86_64 image, SwiftShader options and default memory
 settings as the existing Luanti selected-JNI workflow. It injects no input.
 The generic `runtime.py` protocol and its existing tests are unchanged.
 
+The current hosted experiment first records a **minimum guest boot age of
+120 seconds**, with a total preparation deadline of 180 runner seconds. This
+is the single changed startup condition; it does not mean the system is stable.
+RAM stays 2560 MiB and the GPU, concurrent readers and JNI/probe limits stay
+unchanged. The preparation stage records state, QEMU/page size, before/after
+device UTC, every uptime sample, runner UTC start/end and actual elapsed wait.
+Any failed command or unmet deadline stops before app installation/launch.
+Its separate report, raw stdout/stderr and SHA manifest are retained under
+`build/ui-probe-preparation/`. Previous immediate-first-boot failures remain
+separate observations; this run is a prepared-emulator first-launch case.
+
 The input is the official [Luanti 5.18.1 x86_64 APK](https://github.com/luanti-org/luanti/releases/download/5.18.1/luanti-5.18.1-x86_64.apk),
 SHA-256 `79d119cae8b0505c251c03ce822ac5fb972c16ac46b61efb00de3476cb982d6b`.
 The selected packaged `lib/x86_64/libluanti.so` SHA-256 is
@@ -31,6 +42,8 @@ does not establish that background startup networking is disabled.
 On an already running disposable emulator, the hosted workflow executes:
 
 ```sh
+python -B tools/16kb-runtime/luanti_ui_smoke.py prepare \
+  --serial emulator-5554 --output build/ui-probe-preparation
 python -B tools/16kb-runtime/luanti_ui_smoke.py probe \
   --serial emulator-5554 --apk candidate/app.apk --output build/ui-probe
 python -B tools/16kb-runtime/luanti_ui_smoke.py verify \
@@ -55,10 +68,14 @@ command serialization and verifier. It also retains:
   runner-monotonic offsets; snapshot completion offsets are recorded too.
   Device UTC and uptime are separate observations, not runner-clock arithmetic.
 - If JNI collection is `unable` after the same installed APK, observed 16 KB
-  emulator, successful launch and known PID are confirmed, retain one immediate
+  emulator, successful launch and known PID are confirmed, retain one
   `failure.png` instead of the three scheduled captures. Also record post-failure
   ADB state/version, logd/adbd state and PIDs, logcat PIDs/buffer metadata, and
-  final memory/process/Activity diagnostics. The JNI result remains `unable`;
+  final memory/process/Activity diagnostics. Attempt the single failure PNG
+  after final-health collection, allowing an observed transient transport loss
+  to recover first. Earlier offline output remains intact; this is a recording
+  improvement after the JNI outcome, not the startup experiment's causal factor.
+  The JNI result remains `unable`;
   this image is diagnostic context and cannot establish a passed smoke. No
   capture follows an unverified environment or unconfirmed launch.
 - Per-snapshot PID, foreground activity and app memory; final system diagnostics;
@@ -125,5 +142,22 @@ output contains no app crash or death for PID 3001. Effective hardware memory
 was 2560 MiB; the template `config.ini` value of `96M` is not effective memory.
 The source of the logging/transport interruption remains unresolved. The
 failure-diagnostic branch fills the missing post-failure evidence without
-retrying failed commands, altering memory/timeouts or accepting partial JNI/UI
+collector retries, altering memory/timeouts or accepting partial JNI/UI
 evidence. The original artifact and first candidate freeze remain unchanged.
+
+The next run `48479440707/1` retained initial PID 3360's LMK termination and
+replacement PID 3435, so its overall result correctly remained `fail` while JNI
+was `unable`. Initial failure-health commands observed ADB offline; log-buffer
+inspection then waited for the device and succeeded, and all final-health
+commands succeeded. Uptime increased from 40.30 to 46.87 seconds; logd PID 139
+and adbd PID 431 stayed the same. There is no observed guest reboot or daemon
+replacement. The final foreground activity was GameActivity, with no PNG/JNI
+acceptance. The host log contains startup ADB-offline messages but no retained
+fatal/segfault/OOM at the interruption; emulator cleanup followed final health.
+
+The minimum-boot-age experiment tests whether moving app launch away from the
+observed early pre-boot/broadcast and LMK load helps retain complete JNI and
+normal screenshots. If app reclamation or ADB loss persists, that does not
+support this hypothesis and requires a different diagnosis. Any app PID death
+or replacement from this new launch still fails; the original JNI evidence and
+30-second observation remain required. This is not an acceptance of old runs.

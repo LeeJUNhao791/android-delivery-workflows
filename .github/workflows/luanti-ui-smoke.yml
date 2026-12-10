@@ -60,7 +60,7 @@ jobs:
             cp "$ANDROID_HOME/emulator/source.properties" build/ui-probe-environment/emulator-source.properties
             cp "$ANDROID_HOME/emulator/package.xml" build/ui-probe-environment/emulator-package.xml
           script: |
-            python -B tools/16kb-runtime/luanti_ui_smoke.py probe --serial emulator-5554 --apk candidate/app.apk --output build/ui-probe
+            python -B tools/16kb-runtime/luanti_ui_smoke.py prepare --serial emulator-5554 --output build/ui-probe-preparation && python -B tools/16kb-runtime/luanti_ui_smoke.py probe --serial emulator-5554 --apk candidate/app.apk --output build/ui-probe
       - name: Verify retained hashes and selected JNI evidence
         if: always()
         run: |
@@ -103,6 +103,7 @@ jobs:
           name: luanti-5.18.1-ui-probe
           path: |
             candidate/
+            build/ui-probe-preparation/
             build/ui-probe/
             build/ui-probe-environment/
           if-no-files-found: error

@@ -131,6 +131,9 @@ class LuantiSmokeTests(unittest.TestCase):
             self.assertTrue({"failure_state", "failure_adb_version", "failure_logd_state", "failure_adbd_state",
                              "failure_logd_pid", "failure_adbd_pid", "failure_logcat_pids", "failure_log_buffers",
                              "final_meminfo", "final_activities"}.issubset(names))
+            ordered = [entry["name"] for entry in report["commands"]]
+            self.assertLess(ordered.index("final_pid"), ordered.index("failure_screencap"))
+            self.assertEqual(ordered.count("failure_screencap"), 1)
 
     def test_unverified_environment_never_triggers_failure_capture(self):
         with TemporaryDirectory() as directory:
@@ -146,6 +149,78 @@ class LuantiSmokeTests(unittest.TestCase):
             self.assertEqual(report["snapshots"], [])
             self.assertEqual(report["commands"], [])
             self.assertEqual(report["status"], "unable")
+
+    def test_preparation_records_guest_boot_age_without_calling_it_stable(self):
+        self.assertTrue(hasattr(smoke, "prepare"), "Recorded boot-age preparation does not exist yet")
+        with TemporaryDirectory() as directory:
+            elapsed = [0.0]
+            args = SimpleNamespace(output=Path(directory) / "preparation", adb="must-not-execute", serial="emulator-5554")
+
+            def execute(name, argv, timeout):
+                stdout = {"prepare_state": "device\n", "prepare_qemu": "1\n", "prepare_page_size": "16384\n"}.get(name, "2026-12-10T00:00:00+0000\n")
+                if name == "prepare_uptime":
+                    stdout = f"{40 + elapsed[0]} 8.6\n"
+                return {"name": name, "argv": argv, "exit_code": 0, "timed_out": False,
+                        "stdout": stdout, "stderr": "", "started_at": "unit-test", "duration_seconds": 0}
+
+            report = smoke.prepare(args, execute, lambda: elapsed[0], lambda seconds: elapsed.__setitem__(0, elapsed[0] + seconds))
+            self.assertEqual(report["status"], "condition_met")
+            self.assertEqual(report["guest_uptime_before_seconds"], 40)
+            self.assertEqual(report["guest_uptime_after_seconds"], 120)
+            self.assertEqual(report["elapsed_runner_seconds"], 80)
+            self.assertEqual(report["minimum_guest_uptime_seconds"], 120)
+            self.assertFalse(report["system_stability_verified"])
+            self.assertTrue((args.output / "report.json").is_file())
+
+    def test_preparation_deadline_does_not_extend_for_an_unmet_condition(self):
+        self.assertTrue(hasattr(smoke, "prepare"), "Recorded boot-age preparation does not exist yet")
+        with TemporaryDirectory() as directory:
+            elapsed = [0.0]
+            args = SimpleNamespace(output=Path(directory) / "preparation", adb="must-not-execute", serial="emulator-5554")
+
+            def execute(name, argv, timeout):
+                self.assertLessEqual(timeout, 180 - elapsed[0])
+                stdout = {"prepare_state": "device\n", "prepare_qemu": "1\n", "prepare_page_size": "16384\n",
+                          "prepare_uptime": "40 8.6\n"}.get(name, "synthetic UTC\n")
+                return {"name": name, "argv": argv, "exit_code": 0, "timed_out": False,
+                        "stdout": stdout, "stderr": "", "started_at": "unit-test", "duration_seconds": 0}
+
+            report = smoke.prepare(args, execute, lambda: elapsed[0], lambda seconds: elapsed.__setitem__(0, elapsed[0] + seconds))
+            self.assertEqual(report["status"], "unable")
+            self.assertEqual(report["elapsed_runner_seconds"], 180)
+            self.assertTrue(all(entry["name"].startswith("prepare_") for entry in report["commands"]))
+
+    def test_preparation_refuses_a_non_emulator_before_uptime_polling(self):
+        self.assertTrue(hasattr(smoke, "prepare"), "Recorded boot-age preparation does not exist yet")
+        with TemporaryDirectory() as directory:
+            args = SimpleNamespace(output=Path(directory) / "preparation", adb="must-not-execute", serial="emulator-5554")
+
+            def execute(name, argv, timeout):
+                self.assertIn(name, ("prepare_state", "prepare_qemu"))
+                return {"name": name, "argv": argv, "exit_code": 0, "timed_out": False,
+                        "stdout": "device\n" if name == "prepare_state" else "0\n", "stderr": "",
+                        "started_at": "unit-test", "duration_seconds": 0}
+
+            report = smoke.prepare(args, execute)
+            self.assertEqual(report["status"], "unable")
+            self.assertIsNone(report["guest_uptime_after_seconds"])
+
+    def test_preparation_does_not_accept_a_command_finishing_after_deadline(self):
+        with TemporaryDirectory() as directory:
+            elapsed = [0.0]
+            args = SimpleNamespace(output=Path(directory) / "preparation", adb="must-not-execute", serial="emulator-5554")
+
+            def execute(name, argv, timeout):
+                stdout = {"prepare_state": "device\n", "prepare_qemu": "1\n", "prepare_page_size": "16384\n",
+                          "prepare_uptime": "120 8.6\n"}.get(name, "synthetic UTC\n")
+                if name == "prepare_device_utc_after":
+                    elapsed[0] = 181
+                return {"name": name, "argv": argv, "exit_code": 0, "timed_out": False,
+                        "stdout": stdout, "stderr": "", "started_at": "unit-test", "duration_seconds": 0}
+
+            report = smoke.prepare(args, execute, lambda: elapsed[0], lambda _: None)
+            self.assertEqual(report["status"], "unable")
+            self.assertEqual(report["elapsed_runner_seconds"], 181)
 
 
 if __name__ == "__main__":

@@ -85,6 +85,59 @@ def verify_manifest(root):
         raise ValueError("Evidence manifest file set differs.")
 
 
+def prepare(args, execute=runtime.run_command, clock=time.monotonic, sleep=time.sleep):
+    """Observe a fixed minimum guest boot age, without asserting system stability."""
+    started = clock()
+    deadline = started + 180
+    report = {"schema": "luanti-boot-age/v1", "status": "unable", "reason": "Preparation has not completed.",
+              "minimum_guest_uptime_seconds": 120, "maximum_preparation_seconds": 180, "poll_interval_seconds": 5,
+              "started_runner_utc": datetime.now(timezone.utc).isoformat(), "commands": [],
+              "guest_uptime_before_seconds": None, "guest_uptime_after_seconds": None,
+              "system_stability_verified": False}
+
+    def step(name, *tail):
+        remaining = deadline - clock()
+        if remaining <= 0:
+            raise runtime.Stopped("unable", "Preparation deadline expired before the fixed boot-age condition was met.")
+        entry = execute(name, [args.adb, "-s", args.serial, *tail], min(30, remaining))
+        report["commands"].append(entry)
+        if entry["exit_code"] != 0 or entry["timed_out"]:
+            raise runtime.Stopped("unable", f"{name}: preparation command unavailable; app collection was not started.")
+        if clock() > deadline:
+            raise runtime.Stopped("unable", "Preparation command finished after the fixed deadline; app collection was not started.")
+        return entry["stdout"].strip()
+
+    try:
+        for name, tail, expected in (
+            ("prepare_state", ("get-state",), "device"),
+            ("prepare_qemu", ("shell", "getprop", "ro.kernel.qemu"), "1"),
+            ("prepare_page_size", ("shell", "getconf", "PAGE_SIZE"), "16384"),
+        ):
+            if step(name, *tail) != expected:
+                raise runtime.Stopped("unable", "Preparation requires the selected observed 16 KB emulator.")
+        step("prepare_device_utc_before", "shell", "date", "-u", "+%Y-%m-%dT%H:%M:%S%z")
+        while True:
+            output = step("prepare_uptime", "shell", "cat", "/proc/uptime")
+            if not re.fullmatch(r"\d+(?:\.\d+)?\s+\d+(?:\.\d+)?", output):
+                raise runtime.Stopped("unable", "Cannot observe guest uptime for the fixed preparation condition.")
+            uptime = float(output.split()[0])
+            if report["guest_uptime_before_seconds"] is None:
+                report["guest_uptime_before_seconds"] = uptime
+            report["guest_uptime_after_seconds"] = uptime
+            if uptime >= 120:
+                step("prepare_device_utc_after", "shell", "date", "-u", "+%Y-%m-%dT%H:%M:%S%z")
+                report.update(status="condition_met", reason="Observed guest uptime is at least 120 seconds; system stability is not asserted.")
+                break
+            sleep(min(5, max(0, deadline - clock())))
+    except runtime.Stopped as stopped:
+        report.update(status=stopped.status, reason=stopped.reason)
+    report["completed_runner_utc"] = datetime.now(timezone.utc).isoformat()
+    report["elapsed_runner_seconds"] = round(clock() - started, 3)
+    runtime.save_report(report, args.output.resolve())
+    write_manifest(args.output.resolve())
+    return report
+
+
 def collect(args):
     root = args.output.resolve()
     root.mkdir(parents=True, exist_ok=False)
@@ -121,6 +174,20 @@ def collect(args):
             ("windows", ("shell", "dumpsys", "window", "windows")),
         ):
             record(f"{label}_{suffix}", *command)
+
+    def screenshot(label, offset):
+        remote = f"/data/local/tmp/luanti-ui-probe-{label}.png"
+        record(f"{label}_screencap", "shell", "screencap", "-p", remote)
+        local = root / "screenshots" / f"{label}.png"
+        record(f"{label}_pull", "pull", remote, str(local))
+        shot = {"offset_seconds": offset, "file": f"screenshots/{label}.png",
+                "captured_runner_elapsed_seconds": round(time.monotonic() - collected_at, 3),
+                "capture_phase": "after_final_health" if label == "failure" else "scheduled_offset"}
+        try:
+            shot.update(size=png_size(local.read_bytes()), sha256=runtime.sha256(local))
+        except (OSError, ValueError) as error:
+            shot["error"] = str(error)
+        report["snapshots"].append(shot)
 
     def execute_jni(name, argv, timeout):
         nonlocal stream, stream_entry, stream_started
@@ -173,17 +240,8 @@ def collect(args):
                 if (sample := pid_sample(pid)) is not None:
                     observed_pids.append(sample)
                 record(f"{label}_device_utc", "shell", "date", "-u", "+%Y-%m-%dT%H:%M:%S%z")
-                remote = f"/data/local/tmp/luanti-ui-probe-{label}.png"
-                record(f"{label}_screencap", "shell", "screencap", "-p", remote)
-                local = root / "screenshots" / f"{label}.png"
-                record(f"{label}_pull", "pull", remote, str(local))
-                shot = {"offset_seconds": offset, "file": f"screenshots/{label}.png",
-                        "captured_runner_elapsed_seconds": round(time.monotonic() - collected_at, 3)}
-                try:
-                    shot.update(size=png_size(local.read_bytes()), sha256=runtime.sha256(local))
-                except (OSError, ValueError) as error:
-                    shot["error"] = str(error)
-                report["snapshots"].append(shot)
+                if not failure_diagnostic:
+                    screenshot(label, offset)
                 record(f"{label}_activities", "shell", "dumpsys", "activity", "activities")
                 record(f"{label}_app_memory", "shell", "dumpsys", "meminfo", PACKAGE)
             if failure_diagnostic:
@@ -201,6 +259,8 @@ def collect(args):
             pid = record("final_pid", "shell", "pidof", PACKAGE)
             if (sample := pid_sample(pid)) is not None:
                 observed_pids.append(sample)
+            if failure_diagnostic:
+                screenshot("failure", 0)
     finally:
         if stream_entry:
             stream_entry["stopped_by_collector"] = bool(stream and stream.poll() is None)
@@ -257,14 +317,18 @@ def main():
     probe.add_argument("--serial", required=True)
     probe.add_argument("--adb", default="adb")
     probe.add_argument("--output", type=Path, required=True)
+    preparation = modes.add_parser("prepare", help="record a fixed guest boot-age condition before app collection")
+    preparation.add_argument("--serial", required=True)
+    preparation.add_argument("--adb", default="adb")
+    preparation.add_argument("--output", type=Path, required=True)
     verify = modes.add_parser("verify", help="check saved hashes and JNI evidence, without ADB")
     verify.add_argument("--output", type=Path, required=True)
     verify.add_argument("--apk", type=Path, required=True)
     args = parser.parse_args()
-    if args.mode == "probe":
+    if args.mode in ("probe", "prepare"):
         if args.output.exists() or not re.fullmatch(r"emulator-\d+", args.serial):
             parser.error("Select an emulator serial and a new output directory; no device commands were run")
-        report = collect(args)
+        report = prepare(args) if args.mode == "prepare" else collect(args)
     else:
         try:
             verify_manifest(args.output.resolve())
@@ -278,8 +342,8 @@ def main():
         except (OSError, ValueError, KeyError, TypeError) as error:
             print(json.dumps({"status": "unable", "reason": str(error)}))
             return 2
-    print(json.dumps({key: report[key] for key in ("schema", "status", "reason", "visual_status")}, indent=2))
-    return {"pending_visual": 0, "fail": 1, "unable": 2}[report["status"]]
+    print(json.dumps({key: report[key] for key in ("schema", "status", "reason", "visual_status") if key in report}, indent=2))
+    return {"condition_met": 0, "pending_visual": 0, "fail": 1, "unable": 2}[report["status"]]
 
 
 if __name__ == "__main__":
