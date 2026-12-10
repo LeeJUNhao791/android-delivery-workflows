@@ -156,6 +156,30 @@ No dependency migrations or automatic patches are inferred from a `.so` name.
 Confirm actual dependency coordinates/versions and the vendor's official
 documentation before proposing a replacement. This protocol needs no paid API.
 
+### Luanti release APK
+
+The [Luanti caller](../.github/workflows/luanti-16kb-runtime.yml) downloads the
+[official 5.18.1 x86_64 APK](https://github.com/luanti-org/luanti/releases/tag/5.18.1),
+checks SHA-256 `79d119cae8b0505c251c03ce822ac5fb972c16ac46b61efb00de3476cb982d6b`,
+and launches `net.minetest.minetest/.MainActivity`. The launcher extracts the
+bundled game assets on first start, then opens GameActivity. That activity
+selects `libluanti.so` and `SDL_Main`. During activity creation,
+[`loadLibraries()`](https://github.com/luanti-org/luanti/blob/d4692a50d06084b2ad422a8c6b050693563225af/android/app/src/main/java/org/libsdl/app/SDLActivity.java#L282-L285)
+loads the configured `luanti` library before checking the native SDL version.
+The SDL thread then calls `SDLActivity.nativeRunMain`.
+See the pinned [launcher](https://github.com/luanti-org/luanti/blob/d4692a50d06084b2ad422a8c6b050693563225af/android/app/src/main/java/net/minetest/minetest/MainActivity.java#L111-L142),
+[library selection](https://github.com/luanti-org/luanti/blob/d4692a50d06084b2ad422a8c6b050693563225af/android/app/src/main/java/net/minetest/minetest/GameActivity.java#L56-L74)
+and [JNI call](https://github.com/luanti-org/luanti/blob/d4692a50d06084b2ad422a8c6b050693563225af/android/app/src/main/java/org/libsdl/app/SDLActivity.java#L1879-L1894).
+
+The selected event has tag `SDL` and exact message `nativeRunMain()`. The
+[native JNI implementation](https://github.com/libsdl-org/SDL/blob/5d249570393f7a37e037abf22cd6012a4cc56a71/src/core/android/SDL_android.c#L738-L752)
+emits it on entry, before its own `dlopen` and lookup of the game's main
+function. The APK's `lib/x86_64/libluanti.so` contains the exported JNI
+function and marker string and has SHA-256
+`ad7c257adc70fc46edd458842ed8df9de0c837de61bd094ab24507fb2da725d0`.
+A passing report covers that native entry in the installed x86_64 release.
+Rendering, gameplay, other libraries and ARM hardware require separate evidence.
+
 中文：仅在实际观测到 `PAGE_SIZE=16384`、安装包哈希一致、启动成功、指定进程
 出现经过源码核对的 JNI 日志事件时，才对该路径记 `pass`。4 KB、不支持、
 超时或无事件记 `unable`，实际安装/启动/崩溃失败记 `fail`；模拟器不替代 ARM

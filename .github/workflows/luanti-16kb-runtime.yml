@@ -1,0 +1,51 @@
+name: Luanti JNI startup on a 16 KB emulator
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/luanti-16kb-runtime.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  input:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      sha256: ${{ steps.fetch.outputs.sha256 }}
+    steps:
+      - name: Get and verify the upstream Luanti 5.18.1 x86_64 release
+        id: fetch
+        run: |
+          mkdir candidate
+          cd candidate
+          url=https://github.com/luanti-org/luanti/releases/download/5.18.1/luanti-5.18.1-x86_64.apk
+          source=d4692a50d06084b2ad422a8c6b050693563225af
+          sha=79d119cae8b0505c251c03ce822ac5fb972c16ac46b61efb00de3476cb982d6b
+          curl --fail --location --retry 3 "$url" --output app.apk
+          echo "$sha  app.apk" > SHA256SUMS
+          sha256sum --check SHA256SUMS
+          for file in COPYING.LESSER LICENSE.txt; do
+            curl --fail --location --retry 3 "https://raw.githubusercontent.com/luanti-org/luanti/$source/$file" --output "$file"
+          done
+          printf '%s\n' "$url" "https://github.com/luanti-org/luanti/tree/$source" > SOURCE.txt
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: luanti-5.18.1-x86_64
+          path: candidate/
+          if-no-files-found: error
+
+  runtime:
+    needs: input
+    uses: ./.github/workflows/android-16kb-runtime.yml
+    with:
+      artifact-name: luanti-5.18.1-x86_64
+      expected-sha256: ${{ needs.input.outputs.sha256 }}
+      component: net.minetest.minetest/.MainActivity
+      library: libluanti.so
+      probe-log-tag: SDL
+      probe-log-message: 'nativeRunMain()'
+      report-name: luanti-5.18.1-16kb-runtime
