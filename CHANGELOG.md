@@ -4,6 +4,12 @@ Dates are GitHub Release publication dates in UTC.
 
 ## Unreleased
 
+## [v0.10.0-preview.1](https://github.com/LeeJUNhao791/android-delivery-workflows/releases/tag/v0.10.0-preview.1) - 2026-12-10
+
+- Add a collector, an offline verifier and a reusable workflow for observing one source-mapped JNI event on an x86_64 emulator with 16 KB pages. The workflow checks the installed APK hash and ties the event to a fresh app process. The official Hello JNI Callback caller exercises the native ticker callback. [#17](https://github.com/LeeJUNhao791/android-delivery-workflows/pull/17)
+- Add a caller for the official Luanti 5.18.1 x86_64 APK. Its selected event marks entry to SDL’s native `nativeRunMain()` function. Gameplay, rendering, other native libraries and ARM hardware require separate verification. [#18](https://github.com/LeeJUNhao791/android-delivery-workflows/pull/18)
+- Escape Unicode in CLI JSON output so GBK consoles can print reports containing characters such as emoji. Parsed JSON values and UTF-8 report and log files are preserved. [#18](https://github.com/LeeJUNhao791/android-delivery-workflows/pull/18)
+
 ## [v0.9.0](https://github.com/LeeJUNhao791/android-delivery-workflows/releases/tag/v0.9.0) - 2026-12-03
 
 - Add the self-contained offline `skills/android-delivery/` orchestration skill (`SKILL.md`, `references/tool-map.md`, `references/handoff.md`, `evals/evals.json`) and link it from `README.md` and `README.zh-CN.md`. Routes `aar-diff`, `apk-page-size-check`, AAB preflight, and `droid-chaos` (`scaffold`, `validate`, and explicitly requested `--mock-fixture` runs) to separately acquired tool checkouts while preserving exit codes, failure boundaries, and offline-only scope; copying the skill does not install external tools or enable real-device execution. [#16](https://github.com/LeeJUNhao791/android-delivery-workflows/pull/16)
