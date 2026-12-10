@@ -345,7 +345,7 @@ def main():
             parser.error("--output must be a new directory; no device commands were run")
         report = collect(args)
         save_report(report, args.output.resolve())
-    print(json.dumps(report, indent=2, ensure_ascii=False))
+    print(json.dumps(report, indent=2))
     return EXITS[report["status"]]
 
 

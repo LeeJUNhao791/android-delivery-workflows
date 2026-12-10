@@ -1,7 +1,11 @@
 """Protocol tests with simulated ADB transport; these are not device evidence."""
 
 import importlib.util
+import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
@@ -75,6 +79,19 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(report["artifact"]["sha256_before"], report["artifact"]["sha256_after"])
         for _, argv in self.calls:
             self.assertEqual(argv[:3], ["adb", "-s", "emulator-5554"])
+
+    def test_verify_cli_preserves_unicode_on_gbk_stdout(self):
+        self.args.probe_log_message += " \U0001f512"
+        report = self.collect()
+        destination = self.root / "unicode"
+        runtime.save_report(report, destination)
+        result = subprocess.run(
+            [sys.executable, "-B", str(SCRIPT), "verify", "--report", str(destination / "report.json"),
+             "--apk", str(self.apk)],
+            env={**os.environ, "PYTHONIOENCODING": "gbk"}, capture_output=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout.decode("gbk")), report)
 
     def test_4kb_environment_is_unable_without_installing(self):
         report = self.collect(page_size=(0, "4096\n"))
