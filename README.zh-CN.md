@@ -45,7 +45,9 @@ python tools/aab-preflight/preflight.py candidate.aab --expect release.json --bu
 ## 16 KB 运行证据
 
 [运行证据协议与可复用 CI](docs/android-16kb-runtime.md)在 16 KB 模拟器中实际安装、
-启动并观察一个指定 JNI 事件。结果与静态检查、ARM 真机验收分别记录。
+启动并观察一个指定 JNI 事件。固定场景的 Luanti 设置页/返回键 UI 冒烟探测见
+[Luanti UI 冒烟指南](docs/luanti-ui-smoke.md)（保留的截图需人工目视复核）。
+上述结果均与静态检查、ARM 真机验收分别记录。
 
 ## BLE 计数器示例
 

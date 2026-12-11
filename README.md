@@ -49,7 +49,10 @@ Actions summary and JSON reports.
 
 For installation, launch and one selected JNI event on a 16 KB emulator, use the
 [runtime evidence protocol and reusable CI](docs/android-16kb-runtime.md).
-The result is separate from static checks and physical-device acceptance.
+For the fixed Luanti Settings/Back UI smoke probe on the same 16 KB emulator,
+see the [Luanti UI smoke guide](docs/luanti-ui-smoke.md) (retained screenshots
+require manual visual review). Both results are separate from static checks and
+physical-device acceptance.
 
 ## BLE counter example
 
