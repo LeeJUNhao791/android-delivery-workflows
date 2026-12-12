@@ -4,6 +4,8 @@ Dates are GitHub Release publication dates in UTC.
 
 ## Unreleased
 
+## [v0.10.0-preview.2](https://github.com/LeeJUNhao791/android-delivery-workflows/releases/tag/v0.10.0-preview.2) - 2026-12-12
+
 - Add a fixed Luanti 5.18.1 Settings/Back UI smoke probe (`tools/16kb-runtime/luanti_ui_smoke.py`, `tools/16kb-runtime/tests/test_luanti_ui_smoke.py`, `.github/workflows/luanti-ui-smoke.yml`, and `docs/luanti-ui-smoke.md`) on the API 35 `google_apis_ps16k` x86_64 emulator. Records a minimum 120-second guest boot-age preparation stage, verified segmented JNI/post-JNI logs, PID history, optional fixed Android fullscreen-tutorial confirmation, and scheduled plus Settings/Back screenshots with SHA-256 manifests. Machine output remains `pending_visual` (`ui_smoke_passed=false`); actual rendered scenes require manual visual review, and ARM hardware or gameplay require separate verification. [#19](https://github.com/LeeJUNhao791/android-delivery-workflows/pull/19)
 - Link `docs/luanti-ui-smoke.md` under the 16 KB runtime evidence sections in `README.md` and `README.zh-CN.md`.
 
