@@ -67,4 +67,4 @@ Kotlin 示例扫描 Windows BLE 外设，读取计数、订阅通知，并在断
 
 相关项目包括 [Android SDK Toolkit](https://github.com/LeeJUNhao791/android-sdk-toolkit) 的 SDK/JNI 交付、[AI App Regression](https://github.com/LeeJUNhao791/ai-app-regression) 的跨端回归，以及 [GLB Dimension Check](https://github.com/LeeJUNhao791/glb-dimension-check) 的静态 3D 尺寸检查。
 
-[贡献指南](CONTRIBUTING.md) · [MIT 许可证](LICENSE)
+[贡献指南](CONTRIBUTING.md) · [安全策略](SECURITY.md) · [MIT 许可证](LICENSE)
