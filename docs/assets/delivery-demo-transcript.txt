@@ -1,0 +1,32 @@
+=== android-delivery-workflows offline probe demo transcript ===
+Scope: local pure-Python CLI probes, stubbed split-gate check, and simulated unit tests.
+Excluded: device/emulator execution, JDK 17/bundletool AAB signing, and bash metadata tests.
+
+[1/4] python tools/adb-upgrade/upgrade.py diagnose examples/android-app/upgrade-demo/downgrade.example.txt
+exit=0 (175.0 ms)
+{
+  "code": "INSTALL_FAILED_VERSION_DOWNGRADE",
+  "next_step": "Build with a versionCode greater than the installed version.",
+  "output": "Performing Streamed Install\nadb: failed to install upgrade-demo-baseline-debug.apk: Failure [INSTALL_FAILED_VERSION_DOWNGRADE: Downgrade detected]\n"
+}
+
+[2/4] python tools/aab-preflight/preflight.py <tmp>/absent.aab --expect release.json --report-dir <tmp>/report
+exit=2 (187.5 ms)
+stderr: Preflight error: release.json: application_id is missing or invalid
+report_dir_created: false
+
+[3/4] tools/aab-preflight/check_splits.py (simulated .apks ZIP + stub checker; no bundletool/ELF)
+Case A (aligned + master): exit=0 result=PASS (278.7 ms)
+  'splits/base-arm64_v8a.apk': pass (001.json)
+  'splits/base-master.apk': not_applicable (002.json)
+Case B (zip-only failure): exit=1 result=FAIL (273.7 ms)
+  'feature/base-arm64_v8a.apk': fail (001.json)
+    'lib/arm64-v8a/libpageprobe.so': ELF pass, ZIP fail
+  'splits/base-master.apk': not_applicable (002.json)
+
+[4/4] python -B -m unittest (pure-Python offline suites)
+  adb-upgrade/tests: Ran 7 tests in 0.003s — OK
+  aab-preflight/test_check_splits: Ran 6 tests in 1.031s — OK
+  16kb-runtime/tests (py-only): Ran 89 tests in 7.055s — OK
+Total: 102 tests passed in 8.089s (exit 0)
+Excluded from offline probe: test_environment_metadata.py (bash), test_preflight.py (built AAB + JDK/bundletool).

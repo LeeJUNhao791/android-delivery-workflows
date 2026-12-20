@@ -12,6 +12,10 @@
 
 上传前检查签名后的 Android App Bundle，也可以验证 Kotlin 或 Flutter 应用的 WebRTC 播放与断流恢复。WebRTC 教程附 Pixel 4 XL 实测结果。
 
+[离线探针输出文本](docs/assets/delivery-demo-transcript.txt) · [渲染脚本](examples/render_offline_demo.py) — *15 秒终端 GIF 由本地纯 Python 离线探针真实运行渲染（对自带降级日志运行 `upgrade.py diagnose`、`preflight.py` 畸形契约退出码 `2`、使用模拟 `.apks` 与桩检查器运行 `check_splits.py`，以及 102 项纯 Python 离线单元测试）。本 GIF 未执行真机、模拟器、JDK、`bundletool` 或 bash 元数据测试。*
+
+![Android Delivery Workflows 15 秒离线 Python 探针演示](docs/assets/delivery-demo.gif)
+
 ![AAB 实际预检：6 项通过；同一个签名示例包因版本未递增被拦截](docs/assets/delivery-demo.png)
 
 2026-11-26 对已编译、使用测试密钥签名的 PageProbe 诊断示例执行预检，将实际输出制作成静态可视化。本轮仅做离线 AAB 预检，设备运行和商店上传需另行验证。[复现命令、输入哈希与范围](docs/assets/demo.md)。

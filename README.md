@@ -8,6 +8,10 @@
 
 Check a signed Android App Bundle before upload, or verify how a Kotlin or Flutter app plays and recovers a WebRTC stream. The WebRTC guide includes Pixel 4 XL results.
 
+[Offline probe transcript](docs/assets/delivery-demo-transcript.txt) · [Renderer script](examples/render_offline_demo.py) — *15-second terminal GIF rendered from local pure-Python CLI probes (`upgrade.py diagnose` on the bundled downgrade log, `preflight.py` invalid-contract exit `2`, `check_splits.py` on a simulated `.apks` ZIP with a stub checker, and 102 pure-Python offline unit tests). No device, emulator, JDK, `bundletool`, or bash metadata tests ran in this GIF.*
+
+![Android Delivery Workflows 15-second offline Python probe demo](docs/assets/delivery-demo.gif)
+
 ![Actual AAB preflight: six checks pass; the same signed demo is rejected for a duplicate version](docs/assets/delivery-demo.png)
 
 Actual output visualization captured on 2026-11-26 from a compiled, test-signed PageProbe diagnostic demo. Offline AAB preflight only; device execution and store upload are separate. [Reproduction commands, input hash, and scope](docs/assets/demo.md).
