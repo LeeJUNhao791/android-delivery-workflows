@@ -1,13 +1,9 @@
 # Android 应用交付工作流
 
-面向 Agent 的离线交付流程见 [Android delivery skill](skills/android-delivery/SKILL.md)：
-按需串联 SDK 差异、APK/AAB 检查及明确请求的 MOCK，分别记录证据和退出状态。
-复制该技能不会安装外部工具，也不会开启真机执行。
-
-[English](README.md) · [上手 SOP](docs/getting-started.zh-CN.md) · [Android WebRTC 验收](docs/webrtc-native.zh-CN.md) · [摄像头实测](docs/webrtc-preview.zh-CN.md#用电脑摄像头测试) · [发布说明](https://github.com/LeeJUNhao791/android-delivery-workflows/releases)
+[English](README.md) · [上手 SOP](docs/getting-started.zh-CN.md) · [Android WebRTC 验收](docs/webrtc-native.zh-CN.md) · [摄像头实测](docs/webrtc-preview.zh-CN.md#用电脑摄像头测试) · [最新发布说明](https://github.com/LeeJUNhao791/android-delivery-workflows/releases/latest)
 
 [![main 分支 Android 交付 CI](https://github.com/LeeJUNhao791/android-delivery-workflows/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/LeeJUNhao791/android-delivery-workflows/actions/workflows/ci.yml)
-[![发布版本](https://img.shields.io/github/v/release/LeeJUNhao791/android-delivery-workflows?include_prereleases)](https://github.com/LeeJUNhao791/android-delivery-workflows/releases)
+[![最新版本](https://img.shields.io/github/v/release/LeeJUNhao791/android-delivery-workflows)](https://github.com/LeeJUNhao791/android-delivery-workflows/releases/latest)
 [![MIT 许可证](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 上传前检查签名后的 Android App Bundle，也可以验证 Kotlin 或 Flutter 应用的 WebRTC 播放与断流恢复。WebRTC 教程附 Pixel 4 XL 实测结果。
@@ -29,6 +25,8 @@
 
 ## 快速开始
 
+面向 Agent 的离线交付流程见 [Android delivery skill](skills/android-delivery/SKILL.md)：按需串联 SDK 差异、APK/AAB 检查及明确请求的 MOCK，分别记录证据和退出状态。复制该技能不会安装外部工具，也不会开启真机执行。
+
 准备签名后的 `.aab`、Python 3.11+、JDK 17 和 [bundletool 1.18.1 独立 JAR](https://github.com/google/bundletool/releases/tag/1.18.1)。将[发布配置模板](tools/aab-preflight/release.example.json)另存为 `release.json`，填入预期值。
 
 ```sh
@@ -41,17 +39,11 @@ python tools/aab-preflight/preflight.py candidate.aab --expect release.json --bu
 
 ## APK 16 KB Action 示例
 
-[跨仓库调用示例](examples/apk-16kb-action/README.md)固定 Android SDK Toolkit
-的提交 SHA，在 Ubuntu 和 Windows 上调用 Action。合成输入验证通过、对齐失败、
-输入无效及无适用库四种结果，并在 Actions 摘要和 JSON 报告中展示单一候选、
-多个候选和未知 AAR 来源。
+[跨仓库调用示例](examples/apk-16kb-action/README.md)固定 Android SDK Toolkit 的提交 SHA，在 Ubuntu 和 Windows 上调用 Action。合成输入验证通过、对齐失败、输入无效及无适用库四种结果，并在 Actions 摘要和 JSON 报告中展示单一候选、多个候选和未知 AAR 来源。
 
 ## 16 KB 运行证据
 
-[运行证据协议与可复用 CI](docs/android-16kb-runtime.md)在 16 KB 模拟器中实际安装、
-启动并观察一个指定 JNI 事件。固定场景的 Luanti 设置页/返回键 UI 冒烟探测见
-[Luanti UI 冒烟指南](docs/luanti-ui-smoke.md)（保留的截图需人工目视复核）。
-上述结果均与静态检查、ARM 真机验收分别记录。
+[运行证据协议与可复用 CI](docs/android-16kb-runtime.md)在 16 KB 模拟器中实际安装、启动并观察一个指定 JNI 事件。固定场景的 Luanti 设置页/返回键 UI 冒烟探测见 [Luanti UI 冒烟指南](docs/luanti-ui-smoke.md)（保留的截图需人工目视复核）。上述结果均与静态检查、ARM 真机验收分别记录。
 
 ## BLE 计数器示例
 
@@ -71,4 +63,4 @@ Kotlin 示例扫描 Windows BLE 外设，读取计数、订阅通知，并在断
 
 相关项目包括 [Android SDK Toolkit](https://github.com/LeeJUNhao791/android-sdk-toolkit) 的 SDK/JNI 交付、[AI App Regression](https://github.com/LeeJUNhao791/ai-app-regression) 的跨端回归，以及 [GLB Dimension Check](https://github.com/LeeJUNhao791/glb-dimension-check) 的静态 3D 尺寸检查。
 
-[贡献指南](CONTRIBUTING.md) · [安全策略](SECURITY.md) · [MIT 许可证](LICENSE)
+[贡献指南](CONTRIBUTING.md) · [行为准则](CODE_OF_CONDUCT.md) · [安全策略](SECURITY.md) · [MIT 许可证](LICENSE)

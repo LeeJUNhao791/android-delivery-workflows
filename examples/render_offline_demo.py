@@ -24,6 +24,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -35,12 +36,23 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parent.parent
-FORBIDDEN_PATTERNS = (
-    re.compile(r"cadabra", re.IGNORECASE),
+BASE_FORBIDDEN_PATTERNS = (
     re.compile(r"[A-Za-z]:\\"),
     re.compile(r"(?:/Users/|/home/)"),
     re.compile(r"(?:ghp_|github_pat_)[A-Za-z0-9_]+"),
 )
+
+
+def _forbidden_patterns() -> tuple[re.Pattern[str], ...]:
+    patterns = list(BASE_FORBIDDEN_PATTERNS)
+    seen: set[str] = set()
+    for candidate in (os.environ.get("USERNAME"), os.environ.get("USER"), Path.home().name):
+        if candidate and len(candidate) >= 3:
+            key = candidate.lower()
+            if key not in seen:
+                seen.add(key)
+                patterns.append(re.compile(re.escape(candidate), re.IGNORECASE))
+    return tuple(patterns)
 
 
 def _sanitize(text: str, replacements: list[tuple[str, str]]) -> str:
@@ -54,7 +66,7 @@ def _sanitize(text: str, replacements: list[tuple[str, str]]) -> str:
 
 
 def _assert_sanitized(text: str, label: str) -> None:
-    for pattern in FORBIDDEN_PATTERNS:
+    for pattern in _forbidden_patterns():
         match = pattern.search(text)
         if match:
             raise RuntimeError(f"Unsanitized token found in {label}: {match.group(0)!r}")

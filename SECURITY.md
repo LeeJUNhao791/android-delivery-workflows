@@ -4,7 +4,7 @@
 
 | Version | Supported |
 | --- | --- |
-| `0.10.x` (source previews) | Yes |
+| `0.10.x` | Yes |
 | `0.9.x` | Yes |
 | `< 0.9.0` | No |
 

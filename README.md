@@ -1,9 +1,9 @@
 # Android Delivery Workflows
 
-[简体中文](README.zh-CN.md) · [Quick start](docs/getting-started.md) · [WebRTC on Android](docs/webrtc-native.md) · [Live camera test](docs/webrtc-preview.md#run-with-a-desktop-camera) · [Releases](https://github.com/LeeJUNhao791/android-delivery-workflows/releases)
+[简体中文](README.zh-CN.md) · [Quick start](docs/getting-started.md) · [WebRTC on Android](docs/webrtc-native.md) · [Live camera test](docs/webrtc-preview.md#run-with-a-desktop-camera) · [Latest release](https://github.com/LeeJUNhao791/android-delivery-workflows/releases/latest)
 
 [![Android delivery CI on main](https://github.com/LeeJUNhao791/android-delivery-workflows/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/LeeJUNhao791/android-delivery-workflows/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/LeeJUNhao791/android-delivery-workflows?include_prereleases)](https://github.com/LeeJUNhao791/android-delivery-workflows/releases)
+[![Latest release](https://img.shields.io/github/v/release/LeeJUNhao791/android-delivery-workflows)](https://github.com/LeeJUNhao791/android-delivery-workflows/releases/latest)
 [![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 Check a signed Android App Bundle before upload, or verify how a Kotlin or Flutter app plays and recovers a WebRTC stream. The WebRTC guide includes Pixel 4 XL results.
@@ -25,11 +25,7 @@ Actual output visualization captured on 2026-11-26 from a compiled, test-signed 
 
 ## Quick start
 
-For agent-assisted offline handoff, use the self-contained
-[Android delivery skill](skills/android-delivery/SKILL.md). It routes SDK
-comparison, APK/AAB checks and explicitly requested MOCK runs to separately
-acquired tool checkouts, preserving each check's evidence and exit status.
-Copying the skill does not install those tools or enable device execution.
+For agent-assisted offline handoff, use the self-contained [Android delivery skill](skills/android-delivery/SKILL.md). It routes SDK comparison, APK/AAB checks and explicitly requested MOCK runs to separately acquired tool checkouts, preserving each check's evidence and exit status. Copying the skill does not install those tools or enable device execution.
 
 Bring a signed `.aab`, Python 3.11+, JDK 17, and the [bundletool 1.18.1 standalone JAR](https://github.com/google/bundletool/releases/tag/1.18.1). Copy the [release contract template](tools/aab-preflight/release.example.json) to `release.json` and enter the expected values.
 
@@ -43,20 +39,11 @@ Open `build/preflight/report.md` for the review and `build/preflight/report.json
 
 ## APK 16 KB Action example
 
-The [cross-repository consumer](examples/apk-16kb-action/README.md) invokes
-Android SDK Toolkit by a fixed commit SHA on Ubuntu and Windows. Synthetic
-inputs verify pass, alignment failure, invalid input, and not-applicable
-outcomes, with single, multiple and unknown candidate AAR matches in the
-Actions summary and JSON reports.
+The [cross-repository consumer](examples/apk-16kb-action/README.md) invokes Android SDK Toolkit by a fixed commit SHA on Ubuntu and Windows. Synthetic inputs verify pass, alignment failure, invalid input, and not-applicable outcomes, with single, multiple and unknown candidate AAR matches in the Actions summary and JSON reports.
 
 ## 16 KB runtime evidence
 
-For installation, launch and one selected JNI event on a 16 KB emulator, use the
-[runtime evidence protocol and reusable CI](docs/android-16kb-runtime.md).
-For the fixed Luanti Settings/Back UI smoke probe on the same 16 KB emulator,
-see the [Luanti UI smoke guide](docs/luanti-ui-smoke.md) (retained screenshots
-require manual visual review). Both results are separate from static checks and
-physical-device acceptance.
+For installation, launch and one selected JNI event on a 16 KB emulator, use the [runtime evidence protocol and reusable CI](docs/android-16kb-runtime.md). For the fixed Luanti Settings/Back UI smoke probe on the same 16 KB emulator, see the [Luanti UI smoke guide](docs/luanti-ui-smoke.md) (retained screenshots require manual visual review). Both results are separate from static checks and physical-device acceptance.
 
 ## BLE counter example
 
@@ -76,4 +63,4 @@ Run the same WebRTC scenarios on the Kotlin debug receiver and launch it from a 
 
 Related projects include [Android SDK Toolkit](https://github.com/LeeJUNhao791/android-sdk-toolkit) for SDK/JNI delivery, [AI App Regression](https://github.com/LeeJUNhao791/ai-app-regression) for cross-platform regression, and [GLB Dimension Check](https://github.com/LeeJUNhao791/glb-dimension-check) for static 3D assets.
 
-[Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [MIT License](LICENSE)
+[Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security](SECURITY.md) · [MIT License](LICENSE)
